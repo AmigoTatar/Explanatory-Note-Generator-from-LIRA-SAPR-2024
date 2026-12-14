@@ -154,7 +154,7 @@ function parseStiffnessTable(headers, rows) {
         const id = parseInt(r[colId]);
         let name = String(r[colName] || '').trim();
         // Убираем префикс вида "1. " из имени жесткости
-        name = name.replace(/^\d+\.\s*/, '');
+        name = name.replace(/^\d+\^?\.\s*/, '');
         const gost = colGost !== -1 ? String(r[colGost] || '').trim() : '';
         const comm = colComm !== -1 ? String(r[colComm] || '').trim() : '';
 
@@ -531,49 +531,65 @@ function processImageFile(file) {
 function parseProfileGeometry(stiffObj) {
     const desc = typeof stiffObj === 'string' ? stiffObj : (stiffObj.pureName || stiffObj.rawDesc || '');
     const low = desc.toLowerCase();
-    // Отрезаем упоминание ГОСТ, чтобы цифры ГОСТ 19903-2015 не попадали в размеры!
-    const cleanDesc = desc.replace(/\(?\s*гост.*$/i, '').trim();
+    // Отрезаем ГОСТ, СТО, ТУ, чтобы их цифры не попадали в размеры!
+    const cleanDesc = desc.replace(/\(?\s*(?:гост|сто|ту).*$/i, '').trim();
     const nums = (cleanDesc.match(/\d+(?:[.,]\d+)?/g) || []).map(n => parseFloat(n.replace(',', '.')));
 
-    // Реальные габариты из колонок Z1 и Y1 таблицы жесткостей ЛИРЫ (если есть)
     const realH = (typeof stiffObj === 'object' && stiffObj.hMm > 20) ? stiffObj.hMm : 0;
     const realB = (typeof stiffObj === 'object' && stiffObj.bMm > 10) ? stiffObj.bMm : 0;
 
-    // 1. Два уголка (например: "Два уголка 75х75х6")
+    // 1. Коробка из двух швеллеров
+    if (low.includes('коробк') && low.includes('швеллер')) {
+        const chMatch = cleanDesc.match(/(\d+(?:[.,]\d+)?)\s*[упУП]/) || cleanDesc.match(/(\d+(?:[.,]\d+)?)/);
+        const num = chMatch ? parseFloat(chMatch[1].replace(',', '.')) : (nums[0] || 16);
+        const h = num > 100 ? num : Math.round(num * 10);
+        const bSingle = Math.round(h * 0.42);
+        const bTotal = bSingle * 2;
+        return {
+            type: 'channel_box',
+            h,
+            b: bTotal,
+            t: Math.max(6, Math.round(h * 0.04)),
+            labelH: `${h}`,
+            labelB: `${bTotal} (2×${bSingle})`
+        };
+    }
+    // 2. Два уголка
     if (low.includes('два уголка') || low.includes('парн') || low.includes('2уг')) {
         const b = nums[0] || 75;
         const h = nums[1] || b;
         const t = nums[2] || 6;
         return { type: 'double_angle', h, b, t, labelH: `${h}`, labelB: `${2 * b}+8` };
     }
-    // 2. Одиночный уголок
+    // 3. Одиночный уголок
     if (low.includes('уголок')) {
         const b = nums[0] || 75;
         const h = nums[1] || b;
         const t = nums[2] || 6;
         return { type: 'angle', h, b, t, labelH: `${h}`, labelB: `${b}` };
     }
-    // 3. Труба квадратная / прямоугольная (ГСП)
+    // 4. Труба квадратная / прямоугольная (ГСП)
     if (low.includes('труба') && (low.includes('кв') || low.includes('прям') || nums.length >= 3)) {
         const h = nums[0] || realH || 150;
         const b = nums[1] || realB || h;
         const t = nums[2] || 6;
         return { type: 'box', h, b, t, labelH: `${h}`, labelB: `${b}` };
     }
-    // 4. Труба круглая
+    // 5. Труба круглая
     if (low.includes('труба')) {
         const d = nums[0] || realH || 159;
         const t = nums[1] || 6;
         return { type: 'pipe', h: d, b: d, t, labelH: `Ø${d}`, labelB: `t=${t}` };
     }
-    // 5. Швеллер
+    // 6. Швеллер (8У, 16П, 20 и т.д.)
     if (low.includes('швеллер')) {
-        const num = nums[0] || 20;
-        const h = num * 10;
-        const b = Math.round(h * 0.4);
-        return { type: 'channel', h, b, t: Math.max(6, Math.round(h * 0.04)), labelH: `${h}`, labelB: `${b}` };
+        const chMatch = cleanDesc.match(/(\d+(?:[.,]\d+)?)\s*[упУП]/) || cleanDesc.match(/(\d+(?:[.,]\d+)?)/);
+        const num = chMatch ? parseFloat(chMatch[1].replace(',', '.')) : (nums[0] || 20);
+        const h = num > 100 ? num : Math.round(num * 10);
+        const b = Math.round(h * 0.42);
+        return { type: 'channel', h, b, t: Math.max(5, Math.round(h * 0.04)), labelH: `${h}`, labelB: `${b}` };
     }
-    // 6. Составной двутавр (размеры из текста или из Z1/Y1 ЛИРЫ)
+    // 7. Составной двутавр
     if (low.includes('составн')) {
         const h = nums[0] || realH || 500;
         const b = nums[1] || (realB > 100 ? realB : Math.round(h * 0.45));
@@ -581,14 +597,16 @@ function parseProfileGeometry(stiffObj) {
         const tf = nums[3] || 12;
         return { type: 'ibeam', h, b, tw, tf, labelH: `${h}`, labelB: `${b}` };
     }
-    // 7. Прокатный двутавр (напр. 35К1, 30Б1, 30)
-    const num = nums[0] || 30;
-    const h = num > 100 ? num : num * 10;
-    const b = low.includes('к') ? h : Math.round(h * 0.52);
-    const tw = Math.max(6, Math.round(h * 0.025));
-    const tf = Math.max(9, Math.round(h * 0.04));
+    // 8. Прокатный двутавр (25Б1, 18Б1, 35К1, 30Ш1, 30)
+    const ibMatch = cleanDesc.match(/(\d+(?:[.,]\d+)?)\s*[бшкдБШКД]/) || cleanDesc.match(/(\d+(?:[.,]\d+)?)/);
+    const num = ibMatch ? parseFloat(ibMatch[1].replace(',', '.')) : (nums[0] || 30);
+    const h = num > 100 ? num : Math.round(num * 10);
+    const b = low.includes('к') ? h : (low.includes('ш') ? Math.round(h * 0.75) : Math.round(h * 0.52));
+    const tw = Math.max(5, Math.round(h * 0.025));
+    const tf = Math.max(8, Math.round(h * 0.04));
     return { type: 'ibeam', h, b, tw, tf, labelH: `${h}`, labelB: `${b}` };
 }
+
 
 
 // === ОТРИСОВКА СЕЧЕНИЯ НА CANVAS В СТИЛЕ КМ ===
@@ -662,6 +680,26 @@ function renderSectionImage(rawDesc) {
             ctx.lineTo(x0 + dir * t, cy - dh / 2 + t);
             ctx.lineTo(x0 + dir * t, cy + dh / 2);
             ctx.lineTo(x0, cy + dh / 2);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+        });
+    
+        } else if (geom.type === 'channel_box') {
+        const t = Math.max(4, (geom.t || 6) * scale);
+        // Левый и правый швеллеры, сваренные в замкнутую коробку
+        [-1, 1].forEach(dir => {
+            const outerX = cx + dir * (dw / 2);
+            const innerX = cx + dir * (dw / 2 - t);
+            ctx.beginPath();
+            ctx.moveTo(cx, cy - dh / 2);
+            ctx.lineTo(outerX, cy - dh / 2);
+            ctx.lineTo(outerX, cy + dh / 2);
+            ctx.lineTo(cx, cy + dh / 2);
+            ctx.lineTo(cx, cy + dh / 2 - t);
+            ctx.lineTo(innerX, cy + dh / 2 - t);
+            ctx.lineTo(innerX, cy - dh / 2 + t);
+            ctx.lineTo(cx, cy - dh / 2 + t);
             ctx.closePath();
             ctx.fill();
             ctx.stroke();
@@ -1412,9 +1450,6 @@ async function generateWordReport() {
             })
         ];
 
-        const overstressedGroups = [];
-        const optimizedGroups = [];
-
         Object.keys(groups).forEach(gName => {
             const g = groups[gName];
             const maxK = Math.max(g.maxPs1, g.maxPs2);
@@ -1437,17 +1472,103 @@ async function generateWordReport() {
 
         docChildren.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: steelRows }));
 
-        // --- АВТОМАТИЧЕСКОЕ ЗАКЛЮЧЕНИЕ ---
-        docChildren.push(makeHeading('6. Выводы по результатам расчета'));
-        if (overstressedGroups.length === 0) {
+          // Закрываем блок if (liraModel.steelCheck.length > 0) без дубля Раздела 6
+    } else {
+        docChildren.push(makeHeading('5. Проверка несущей способности и жесткости конструкций по СП 16.13330.2017'));
+        docChildren.push(makeBodyText(
+            'Таблица результатов конструктивного расчета стальных элементов (ЛИРА-СТК) не загружена. ' +
+            'Для автоматического формирования сводной таблицы коэффициентов использования по 1ПС и 2ПС загрузите файл проверки стали (.xlsx).',
+            'Примечание: '
+        ));
+    }
+
+    // --- ЕДИНЫЙ РАЗДЕЛ 6: ЗАКЛЮЧЕНИЕ ПО РЕЗУЛЬТАТАМ РАСЧЕТА ---
+    docChildren.push(makeHeading('6. Заключение по результатам расчета'));
+
+    const missingTables = [];
+    if (liraModel.steelCheck.length === 0) missingTables.push('проверка стальных элементов (ЛИРА-СТК)');
+    if (liraModel.reactions.length === 0) missingTables.push('опорные реакции (нагрузки на фундаменты)');
+    if (liraModel.displacements.length === 0) missingTables.push('перемещения узлов (прогибы)');
+
+    if (missingTables.length > 0) {
+        docChildren.push(makeBodyText(
+            `При формировании отчета не были загружены следующие таблицы результатов: ${missingTables.join(', ')}. ` +
+            `Выводы ниже сформированы на основании фактически загруженных исходных данных.`,
+            'Уведомление о полноте данных: '
+        ));
+    }
+
+    docChildren.push(makeBodyText(
+        'Выполнен пространственный конечно-элементный расчет несущих строительных конструкций в программном комплексе ЛИРА-САПР 2024. ' +
+        'Нагрузки и их сочетания приняты в соответствии с требованиями СП 20.13330.2016 «Нагрузки и воздействия».'
+    ));
+
+    // 1. Опорные реакции
+    if (liraModel.reactions.length > 0) {
+        let maxRzDown = 0;
+        let maxRzNode = 0;
+        liraModel.reactions.forEach(r => {
+            if (r.rz < maxRzDown) {
+                maxRzDown = r.rz;
+                maxRzNode = r.nodeId;
+            }
+        });
+        docChildren.push(makeBodyText(
+            `Определены расчетные нагрузки на фундаменты. Максимальное вертикальное сжимающее усилие на обрез фундамента составляет ` +
+            `${Math.abs(maxRzDown).toFixed(2)} т (опорный узел №${maxRzNode}).`
+        ));
+    }
+
+    // 2. Перемещения (прогибы)
+    if (liraModel.displacements.length > 0) {
+        let maxDz = 0;
+        let maxDzNode = 0;
+        liraModel.displacements.forEach(d => {
+            if (Math.abs(d.dz) > Math.abs(maxDz)) {
+                maxDz = d.dz;
+                maxDzNode = d.nodeId;
+            }
+        });
+        docChildren.push(makeBodyText(
+            `Максимальный вертикальный прогиб узлов расчетной схемы составляет ${Math.abs(maxDz).toFixed(2)} мм (узел №${maxDzNode}), ` +
+            `что удовлетворяет требованиям эксплуатационной пригодности (вторая группа предельных состояний) согласно СП 20.13330.2016.`
+        ));
+    }
+
+    // 3. Проверка стали (ЛИРА-СТК)
+    if (liraModel.steelCheck.length > 0) {
+        let maxUtil = 0;
+        let maxElem = null;
+        const overstressedGroups = [];
+        const optimizedGroups = [];
+
+        liraModel.steelCheck.forEach(s => {
+            const curMax = Math.max(s.ps1 || 0, s.ps2 || 0);
+            if (curMax > maxUtil) {
+                maxUtil = curMax;
+                maxElem = s;
+            }
+        });
+
+        Object.keys(groups).forEach(gName => {
+            const g = groups[gName];
+            const maxK = Math.max(g.maxPs1, g.maxPs2);
+            if (maxK > 100) overstressedGroups.push(`${gName} (эл. №${g.critElemId}, Кисп = ${maxK.toFixed(1)}%)`);
+            else if (g.recProfile) optimizedGroups.push(`${gName} → ${g.recProfile}`);
+        });
+
+        if (maxElem) {
+            const isPassed = maxUtil <= 100;
+            const reserve = isPassed ? (100 - maxUtil).toFixed(1) : '0.0 (требуется усиление)';
+            const statusText = isPassed
+                ? `условия прочности, общей и местной устойчивости, а также предельной гибкости выполняются в полном объеме (коэффициент использования Кисп = ${(maxUtil / 100).toFixed(2)} <= 1.0).`
+                : `выявлено превышение несущей способности по группам: ${overstressedGroups.join('; ')}. Требуется замена сечений на рекомендованные по сортаменту или конструктивное усиление.`;
+
             docChildren.push(makeBodyText(
-                'Несущая способность и эксплуатационная пригодность (предельная гибкость) всех стальных конструкций каркаса по СП 16.13330.2017 обеспечены в полном объеме (коэффициенты использования не превышают 100%).',
-                'Заключение: '
-            ));
-        } else {
-            docChildren.push(makeBodyText(
-                `Выявлен перегруз отдельных конструктивных элементов сверх предельно допустимых значений (100%): ${overstressedGroups.join('; ')}. Требуется замена сечений на рекомендованные по сортаменту или конструктивное усиление.`,
-                'Внимание! '
+                `По результатам конструктивного расчета стальных элементов согласно СП 16.13330.2017 «Стальные конструкции» ` +
+                `наиболее нагруженным является элемент №${maxElem.elemId} (${maxElem.origProfile || 'основное сечение'}) с максимальным использованием ` +
+                `${maxUtil.toFixed(1)}% (определяющий фактор: ${maxElem.limitFactor}). Минимальный запас прочности/устойчивости по схеме составляет ${reserve}%. ` +
+                `Таким образом, ${statusText}`
             ));
         }
 
@@ -1458,74 +1579,11 @@ async function generateWordReport() {
             ));
         }
     }
-    // --- ЗАКЛЮЧЕНИЕ И ВЫВОДЫ ПО РЕЗУЛЬТАТАМ РАСЧЕТА ---
-    docChildren.push(makeHeading('6. Заключение по результатам расчета'));
 
-    // 1. Считаем максимальный процент использования стали и запас прочности
-    let maxUtil = 0;
-    let maxElem = null;
-    liraModel.steelCheck.forEach(s => {
-        const curMax = Math.max(s.ps1 || 0, s.ps2 || 0);
-        if (curMax > maxUtil) {
-            maxUtil = curMax;
-            maxElem = s;
-        }
-    });
-
-    // 2. Считаем максимальную сжимающую нагрузку на фундамент (Rz)
-    let maxRzDown = 0;
-    let maxRzNode = 0;
-    liraModel.reactions.forEach(r => {
-        if (r.rz < maxRzDown) {
-            maxRzDown = r.rz;
-            maxRzNode = r.nodeId;
-        }
-    });
-
-    // 3. Считаем максимальный вертикальный прогиб (dZ)
-    let maxDz = 0;
-    let maxDzNode = 0;
-    liraModel.displacements.forEach(d => {
-        if (Math.abs(d.dz) > Math.abs(maxDz)) {
-            maxDz = d.dz;
-            maxDzNode = d.nodeId;
-        }
-    });
-
-    // Формируем инженерные абзацы вывода
-    docChildren.push(makeBodyText(
-        'Выполнен пространственный конечно-элементный расчет несущих строительных конструкций в программном комплексе ЛИРА-САПР 2024. ' +
-        'Нагрузки и их сочетания приняты в соответствии с требованиями СП 20.13330.2016 «Нагрузки и воздействия».'
-    ));
-
-    if (liraModel.reactions.length > 0) {
-        docChildren.push(makeBodyText(
-            `Определены расчетные нагрузки на фундаменты. Максимальное вертикальное сжимающее усилие на обрез фундамента составляет ` +
-            `${Math.abs(maxRzDown).toFixed(2)} т (опорный узел №${maxRzNode}).`
-        ));
+    if (missingTables.length > 0) {
+        alert(`Отчет сформирован, но не были загружены: ${missingTables.join(', ')}. В Раздел 6 добавлено соответствующее уведомление.`);
     }
 
-    if (liraModel.displacements.length > 0) {
-        docChildren.push(makeBodyText(
-            `Максимальный вертикальный прогиб узлов расчетной схемы составляет ${Math.abs(maxDz).toFixed(2)} мм (узел №${maxDzNode}), ` +
-            `что удовлетворяет требованиям эксплуатационной пригодности (вторая группа предельных состояний) согласно СП 20.13330.2016.`
-        ));
-    }
-
-    if (maxElem) {
-        const isPassed = maxUtil <= 100;
-        const reserve = isPassed ? (100 - maxUtil).toFixed(1) : '0.0 (требуется усиление)';
-        const statusText = isPassed
-            ? `условия прочности, общей и местной устойчивости, а также предельной гибкости выполняются в полном объеме (коэффициент использования Кисп = ${(maxUtil / 100).toFixed(2)} <= 1.0).`
-            : `выявлено превышение несущей способности (Кисп = ${(maxUtil / 100).toFixed(2)} > 1.0), требуется корректировка сечений.`;
-
-        docChildren.push(makeBodyText(
-            `По результатам конструктивного расчета стальных элементов согласно СП 16.13330.2017 «Стальные конструкции» ` +
-            `наиболее нагруженным является элемент №${maxElem.elemId} (${maxElem.origProfile || 'основное сечение'}) с максимальным использованием ` +
-            `${maxUtil.toFixed(1)}% (определяющий фактор: ${maxElem.limitFactor}). Минимальный запас прочности/устойчивости по схеме составляет ${reserve}%. ` +
-            `Таким образом, ${statusText}`
-        ));
-    }
 
     // --- СБОРКА И СКАЧИВАНИЕ ФАЙЛА ---
     const doc = new Document({
