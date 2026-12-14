@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ЛИРА-САПР 2024 → Генератор Пояснительной Записки (.docx)</title>
+    
+    <style>
+        :root {
+            --bg: #f4f6f9;
+            --card: #ffffff;
+            --primary: #1e40af;
+            --primary-hover: #1d4ed8;
+            --border: #cbd5e1;
+            --text: #1e293b;
+            --muted: #64748b;
+            --ok: #15803d;
+            --ok-bg: #dcfce7;
+            --warn: #b45309;
+            --warn-bg: #fef3c7;
+            --err: #b91c1c;
+            --err-bg: #fee2e2;
+        }
+        * { box-sizing: border-box; font-family: 'Segoe UI', Roboto, Arial, sans-serif; }
+        body { background: var(--bg); color: var(--text); margin: 0; padding: 20px; }
+        .container { max-width: 1100px; margin: 0 auto; }
+        header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+        h1 { font-size: 22px; margin: 0; color: var(--primary); }
+        .subtitle { font-size: 13px; color: var(--muted); margin-top: 4px; }
+
+        /* Зона загрузки */
+        .drop-zone {
+            background: var(--card);
+            border: 2px dashed var(--primary);
+            border-radius: 10px;
+            padding: 30px;
+            text-align: center;
+            cursor: pointer;
+            transition: 0.2s;
+            margin-bottom: 20px;
+        }
+        .drop-zone:hover, .drop-zone.dragover { background: #eff6ff; border-color: var(--primary-hover); }
+        .drop-zone p { margin: 8px 0; font-size: 15px; }
+        .drop-zone span { font-size: 12px; color: var(--muted); }
+
+        /* Статусы таблиц */
+        .status-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+        .status-card {
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 12px;
+            font-size: 13px;
+        }
+        .status-card.loaded { border-color: var(--ok); background: var(--ok-bg); }
+        .status-title { font-weight: 600; margin-bottom: 4px; }
+        .status-info { font-size: 12px; color: var(--muted); }
+        .status-card.loaded .status-info { color: var(--ok); font-weight: 500; }
+
+        /* Блок реквизитов отчета */
+        .panel {
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 16px;
+            margin-bottom: 20px;
+        }
+        .panel h2 { font-size: 16px; margin: 0 0 12px 0; border-bottom: 1px solid #e2e8f0; padding-bottom: 8px; }
+        .form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+        label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px; color: var(--muted); }
+        input, select {
+            width: 100%; padding: 8px 10px; border: 1px solid var(--border);
+            border-radius: 6px; font-size: 14px;
+        }
+
+        /* Превью сечений и эпюр */
+        .preview-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+            gap: 12px;
+        }
+        .img-card {
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 8px;
+            background: #f8fafc;
+            text-align: center;
+        }
+        .img-card img { max-width: 100%; height: 130px; object-fit: contain; background: #fff; border: 1px solid #e2e8f0; }
+        .img-card select { margin-top: 8px; font-size: 12px; padding: 5px; }
+
+        /* Кнопка генерации */
+        .btn-generate {
+            background: var(--primary);
+            color: #fff;
+            border: none;
+            padding: 14px 28px;
+            font-size: 16px;
+            font-weight: 600;
+            border-radius: 8px;
+            cursor: pointer;
+            width: 100%;
+            transition: 0.2s;
+        }
+        .btn-generate:hover { background: var(--primary-hover); }
+        .btn-generate:disabled { background: #94a3b8; cursor: not-allowed; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <header>
+        <div>
+            <h1>ЛИРА-САПР 2024 → Генератор Пояснительной Записки</h1>
+            <div class="subtitle">Автоматический парсинг таблиц Excel, отрисовка сечений и сборка отчета по СП 16.13330.2017</div>
+        </div>
+    </header>
+
+    <!-- Зона мультизагрузки -->
+    <div class="drop-zone" id="dropZone">
+        <p><strong>Перетащите сюда все .xlsx файлы из ЛИРА-САПР и скриншоты эпюр</strong></p>
+        <span>Или нажмите для выбора файлов (поддерживается множественный выбор через Ctrl+A)</span>
+        <input type="file" id="fileInput" multiple accept=".xlsx,.xls,.png,.jpg,.jpeg" style="display: none;">
+    </div>
+
+    <!-- Индикаторы распознанных таблиц -->
+    <div class="status-grid">
+        <div class="status-card" id="st-stiff">
+            <div class="status-title">1. Жесткости</div>
+            <div class="status-info">Ожидание файла...</div>
+        </div>
+        <div class="status-card" id="st-elem">
+            <div class="status-title">2. Элементы</div>
+            <div class="status-info">Ожидание файла...</div>
+        </div>
+        <div class="status-card" id="st-loads">
+            <div class="status-title">3. Нагрузки / РСУ</div>
+            <div class="status-info">Ожидание файла...</div>
+        </div>
+        <div class="status-card" id="st-forces">
+            <div class="status-title">4. Усилия</div>
+            <div class="status-info">Ожидание файла...</div>
+        </div>
+        <div class="status-card" id="st-steel">
+            <div class="status-title">5. Проверка МК</div>
+            <div class="status-info">Ожидание файла...</div>
+        </div>
+        <div class="status-card" id="st-react">
+    <div class="card-title">6. Опорные реакции</div>
+    <div class="status-info">Ожидание файла...</div>
+</div>
+<div class="status-card" id="st-disp">
+    <div class="card-title">7. Перемещения узлов</div>
+    <div class="status-info">Ожидание файла...</div>
+</div>
+    </div>
+
+<div class="panel" id="slotsPanel" style="margin-top: 20px;">
+    <h2>Скриншоты расчетной схемы и эпюр (кликните по слоту и нажмите Ctrl + V)</h2>
+    <div style="margin-bottom: 10px; font-size: 13px;">
+        <label><input type="checkbox" id="chkAutoTrim" checked> Автоматически обрезать белые/пустые поля вокруг схемы</label>
+    </div>
+    <div id="slotsGrid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px;"></div>
+    <button type="button" id="btnAddSlot" style="margin-top: 12px; padding: 6px 12px; cursor: pointer;">+ Добавить свой слот для эпюры</button>
+</div>
+    <!-- Реквизиты объекта для титула и выводов -->
+    <div class="panel">
+        <h2>Параметры объекта для пояснительной записки</h2>
+        <div class="form-row">
+            <div>
+                <label>Наименование объекта / сооружения</label>
+                <input type="text" id="objName" value="Каркас производственного здания (однопролетный металлический каркас)">
+            </div>
+            <div>
+                <label>Шифр проекта</label>
+                <input type="text" id="objCode" value="КМ-01-2026-РР">
+            </div>
+            <div>
+                <label>Марка стали (по умолчанию)</label>
+                <input type="text" id="steelGrade" value="С245 (ГОСТ 27772-2021)">
+            </div>
+        </div>
+    </div>
+
+    <!-- Блок сгенерированных сечений -->
+    <div class="panel" id="sectionsPanel" style="display: none;">
+        <h2>Автоматически отрисованные сечения (из таблицы жесткостей)</h2>
+        <div class="preview-grid" id="sectionsPreview"></div>
+    </div>
+
+    <!-- Блок загруженных картинок эпюр -->
+    <div class="panel" id="imagesPanel" style="display: none;">
+        <h2>Скриншоты расчетной схемы и эпюр (выберите подпись для отчета)</h2>
+        <div class="preview-grid" id="imagesPreview"></div>
+    </div>
+
+    <!-- Сводный анализ на экране -->
+    <div class="panel" id="summaryPanel" style="display: none;">
+        <h2>Предварительный анализ результатов расчета</h2>
+        <div id="summaryContent"></div>
+    </div>
+
+    <button class="btn-generate" id="btnGenerate" disabled>Сформировать Пояснительную Записку (.docx)</button>
+</div>
+
+<!-- Скрытый canvas для генерации чертежей сечений -->
+<canvas id="secCanvas" width="360" height="280" style="display: none;"></canvas>
+
+<script src="app.js"></script>
+<script src="xlsx.full.min.js"></script>
+<script src="docx.umd.js"></script>
+
+</body>
+</html>
