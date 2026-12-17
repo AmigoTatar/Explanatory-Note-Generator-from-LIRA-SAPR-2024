@@ -557,16 +557,17 @@ function parseProfileGeometry(stiffObj) {
     // 2. Два уголка
     if (low.includes('два уголка') || low.includes('парн') || low.includes('2уг')) {
         const b = nums[0] || 75;
-        const h = nums[1] || b;
-        const t = nums[2] || 6;
+        const h = nums.length >= 3 ? nums[1] : b;
+        const t = nums.length >= 3 ? nums[2] : (nums[1] || 6);
         return { type: 'double_angle', h, b, t, labelH: `${h}`, labelB: `${2 * b}+8` };
     }
     // 3. Одиночный уголок
     if (low.includes('уголок')) {
         const b = nums[0] || 75;
-        const h = nums[1] || b;
-        const t = nums[2] || 6;
+        const h = nums.length >= 3 ? nums[1] : b;
+        const t = nums.length >= 3 ? nums[2] : (nums[1] || 6);
         return { type: 'angle', h, b, t, labelH: `${h}`, labelB: `${b}` };
+
     }
     // 4. Труба квадратная / прямоугольная (ГСП)
     if (low.includes('труба') && (low.includes('кв') || low.includes('прям') || nums.length >= 3)) {
@@ -1455,8 +1456,6 @@ async function generateWordReport() {
             const maxK = Math.max(g.maxPs1, g.maxPs2);
             const isOver = maxK > 100;
 
-            if (isOver) overstressedGroups.push(`${gName} (эл. №${g.critElemId}, Кисп = ${maxK.toFixed(1)}%)`);
-            else if (g.recProfile) optimizedGroups.push(`${gName} -> ${g.recProfile}`);
 
             steelRows.push(new TableRow({
                 children: [
