@@ -9,9 +9,7 @@
 [![Stack: Vanilla JS](https://shields.io "Stack: Vanilla JS")](#архитектура-проекта)
 
 
-Локальный веб-парсер для инженеров-конструкторов (**разделы КМ и КЖ**), который преобразует выгруженные из **ЛИРА-САПР 2024** таблицы результатов (`.xlsx`) в структурированную **Пояснительную записку к расчету** (`.docx`) с учетом требований **СП 16.13330.2017**, **СП 63.13330.2018**, **СП 20.13330.2016**, **СП 22.13330.2016** и **ГОСТ Р 21.101-2020**.
-
-Работает полностью автономно на стороне клиента без бэкенда, серверов и отправки данных в сеть.
+Локальный веб-парсер для инженеров-конструкторов (**разделы КМ и КЖ**), который преобразует выгруженные из **ЛИРА-САПР 2024** таблицы результатов (`.xlsx`) в структурированную **Пояснительную записку к расчету** (`.docx`) с учетом требований **СП 16.13330.2017**, **СП 63.13330.2018**, **СП 20.13330.2016**, **СП 22.13330.2016** и **ГОСТ Р 21.101-2020**<br />ь.
 
 ---
 
@@ -63,12 +61,13 @@
 [![Stack: Vanilla JS](https://shields.io "Stack: Vanilla JS")](#architecture--tech-stack)
 [![Offline Ready](https://shields.io "Offline Ready")](#key-features)
 
-[Русская версия документации](#генератор-пояснительной-записки-из-лира-сапр-2024-xlsx--docx)
-
-A zero-backend, 100% client-side web utility for structural engineers (**Steel KM & Reinforced Concrete KZH sections**) that parses calculation result tables exported from **LIRA-SAPR 2024** (`.xlsx`) and automatically compiles a formatted **Explanatory Note / Calculation Report** (`.docx`) compliant with Russian structural design standards (**SP 16.13330.2017**, **SP 63.13330.2018**, **SP 20.13330.2016**, **SP 22.13330.2016**, **GOST R 21.101-2020**)[![License: MIT](https://shields.io "License: MIT")](LICENSE)
+[Русская версия документации](#генератор-пояснительной-записки-из-лира-сапр-2024-xlsx--docx[![License: MIT](https://shields.io "License: MIT")](LICENSE)
 [![Stack: Vanilla JS](https://shields.io "Stack: Vanilla JS")](#architecture--tech-stack)
-[![Offline Ready](https://shields.io "Offline Ready")![Offline Ready](https://shields.io "Offline Ready")](#key-features)
-***
+[![Offline Ready](https://shields.io "Offline Ready")](#key-features)
+
+)
+
+A zero-backend, 100% client-side web utility for structural engineers (**Steel KM & Reinforced Concrete KZH sections**) that parses calculation result tables exported from **LIRA-SAPR 2024** (`.xlsx`) and automatically compiles a formatted **Explanatory Note / Calculation Report** (`.docx`) compliant with Russian structural design standards (**SP 16.13330.2017**, **SP 63.13330.2018**, **SP 20.13330.2016**, **SP 22.13330.2016**, **GOST R 21.101-2020**)***
 
 ## Key Features
 
