@@ -57,7 +57,7 @@
 # LIRA-SAPR 2024 Report Generator (`.xlsx` → `.docx`)
 
 [![Offline Ready](https://img.shields.io/badge/Offline-Ready-brightgreen)](/badge/Offline-Ready-brightgreen)
-[![Stack: Vanilla JS](https://img.shields.io/badge/Stack-Vanilla_JS-F7DF1E)]/badge/Stack-Vanilla_JS-F7DF1E)
+[![Stack: Vanilla JS](https://img.shields.io/badge/Stack-Vanilla_JS-F7DF1E)](/badge/Stack-Vanilla_JS-F7DF1E)
 
 
 [Русская версия документации](#генератор-пояснительной-записки-из-лира-сапр-2024-xlsx--docx[![License: MIT]
