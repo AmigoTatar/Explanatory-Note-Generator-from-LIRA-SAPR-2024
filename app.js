@@ -71,8 +71,11 @@ function detectAndParseTable(rows, fileName) {
 
     for (let i = 0; i < Math.min(15, rows.length); i++) {
         const rowStr = rows[i].map(c => String(c).trim().toLowerCase()).join('|');
-           if (
-            rowStr.includes('цвет') && rowStr.includes('гост') ||
+        if (
+            (rowStr.includes('элемент') && (rowStr.includes('основная арматура') || rowStr.includes('asw1') || (rowStr.includes('au1') && rowStr.includes('as1')))) ||
+            rowStr.includes('класс бетона') ||
+            (rowStr.includes('номер') && rowStr.includes('имя') && (rowStr.includes('гост') || rowStr.includes('материал') || rowStr.includes('e,') || rowStr.includes('тип'))) ||
+            rowStr.includes('модуль деформации') ||
             rowStr.includes('1пс') ||
             rowStr.includes('коэ/тип кэ') ||
             rowStr.includes('номер жесткости') ||
@@ -81,12 +84,12 @@ function detectAndParseTable(rows, fileName) {
             rowStr.includes('rx') ||
             rowStr.includes('dx')
         ) {
-
             headerIdx = i;
             headers = rows[i].map(c => String(c).trim());
             break;
         }
     }
+
 
     if (headerIdx === -1) return;
     const hJoined = headers.join(' ').toLowerCase();
@@ -96,10 +99,30 @@ function detectAndParseTable(rows, fileName) {
     if (hJoined.includes('1пс') || hJoined.includes('2пс')) {
         parseSteelTable(headers, dataRows);
     }
-    // 2. Жесткостные характеристики
-    else if (hJoined.includes('цвет') && hJoined.includes('гост')) {
+    // 2. Жесткостные характеристики (КМ с ГОСТом и КЖ без ГОСТа)
+    else if (
+        (hJoined.includes('цвет') && hJoined.includes('гост')) ||
+        (hJoined.includes('номер') && hJoined.includes('имя') && (hJoined.includes('материал') || hJoined.includes('e,') || hJoined.includes('тип')))
+    ) {
         parseStiffnessTable(headers, dataRows);
+        if (typeof parseKzhStiffnessRows === 'function') {
+            parseKzhStiffnessRows(headers, dataRows);
+        }
     }
+    else if (hJoined.includes('класс бетона')) {
+        if (typeof parseKzhMaterialsRows === 'function') parseKzhMaterialsRows(headers, dataRows);
+    }
+  else if (hJoined.includes('элемент') && (hJoined.includes('основная арматура') || hJoined.includes('asw1') || (hJoined.includes('au1') && hJoined.includes('as1')))) {
+    if (typeof parseKzhRebarBarRows === 'function') parseKzhRebarBarRows(headers, dataRows);
+}
+
+    // 2.1. Характеристики грунтов (для КЖ / оснований)
+    else if (hJoined.includes('модуль деформации') || hJoined.includes('удельное сцепление')) {
+        if (typeof parseKzhSoilRows === 'function') {
+            parseKzhSoilRows(headers, dataRows);
+        }
+    }
+
     // 3. Элементы
     else if (hJoined.includes('номер жесткости') && hJoined.includes('узлы')) {
         parseElementsTable(headers, dataRows);
@@ -157,6 +180,11 @@ function parseStiffnessTable(headers, rows) {
         name = name.replace(/^\d+\^?\.\s*/, '');
         const gost = colGost !== -1 ? String(r[colGost] || '').trim() : '';
         const comm = colComm !== -1 ? String(r[colComm] || '').trim() : '';
+        const colE = findCol(headers, ['e,', 'e(e1)']);
+        const eVal = colE !== -1 ? parseNum(r[colE]) : 0;
+        const isConcreteE = eVal > 0 && eVal < 15000000;
+        if (/брус|тавр|пластина|кэ\s*5/i.test(name) || isConcreteE) return;
+
 
         // Реальные полугабариты в мм из ЛИРЫ (Z1, Y1 в см)
         const hMm = colZ1 !== -1 ? Math.round(parseNum(r[colZ1]) * 20) : 0;
@@ -1054,10 +1082,17 @@ function updateUI() {
 
        // 3. Галерея загруженных эпюр с быстрым выбором подписей
    renderImageSlots();
+    // Отрисовка эскизов ЖБ-сечений (если подключен kzh.js)
+    if (typeof drawKzhSectionsToDataUrl === 'function') {
+        drawKzhSectionsToDataUrl();
+        renderKzhPreviewCards();
+    }
 
     // 4. Предварительная сводка на экране
-    const hasData = liraModel.stiffnesses.length > 0 || liraModel.steelCheck.length > 0;
+    const hasKzhData = (typeof kzhModel !== 'undefined') && (kzhModel.stiffnesses.length > 0 || kzhModel.soils.length > 0);
+    const hasData = liraModel.stiffnesses.length > 0 || liraModel.steelCheck.length > 0 || hasKzhData;
     document.getElementById('btnGenerate').disabled = !hasData;
+
 
     if (hasData) {
         const sumPanel = document.getElementById('summaryPanel');
@@ -1183,14 +1218,33 @@ document.getElementById('btnGenerate').addEventListener('click', generateWordRep
 async function generateWordReport() {
     const { Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, WidthType, AlignmentType, ImageRun } = docx;
 
-    const objName = document.getElementById('objName').value.trim() || 'Металлический каркас';
-    const objCode = document.getElementById('objCode').value.trim() || 'КМ-РР';
-    const steelGrade = document.getElementById('steelGrade').value.trim() || 'С245';
+    let tableNum = 1;
+    let secNum = 2;
+    const kmActive = (typeof isKmEnabled !== 'function' || isKmEnabled()) && (liraModel.stiffnesses.length > 0 || liraModel.steelCheck.length > 0);
+    const kzhActive = (typeof isKzhEnabled === 'function' && isKzhEnabled());
+
+    const defaultObjName = (!kmActive && kzhActive)
+        ? 'Железобетонный каркас здания'
+        : 'Однопролетный производственный / гражданский каркас';
+    const objName = (document.getElementById('objName')?.value || '').trim() || defaultObjName;
+    const objCode = (document.getElementById('objCode')?.value || '').trim() || ((!kmActive && kzhActive) ? 'КЖ-РР' : 'КМ-РР');
+    const userSteel = (document.getElementById('steelGrade')?.value || '').trim();
     const groups = buildAnalyticsSummary();
+
+    const normsText = (!kmActive && kzhActive)
+        ? 'СП 20.13330.2016 «Нагрузки и воздействия», СП 63.13330.2018 «Бетонные и железобетонные конструкции», СП 22.13330.2016 «Основания зданий и сооружений»'
+        : (kmActive && kzhActive)
+            ? 'СП 20.13330.2016 «Нагрузки и воздействия», СП 16.13330.2017 «Стальные конструкции», СП 63.13330.2018 «Бетонные и железобетонные конструкции»'
+            : 'СП 20.13330.2016 «Нагрузки и воздействия», СП 16.13330.2017 «Стальные конструкции»';
+
+    const matText = (!kmActive && kzhActive)
+        ? 'Тяжелый бетон класса B25, рабочая арматура класса A500 / A240'
+        : (kmActive && kzhActive)
+            ? `Углеродистая сталь класса ${userSteel || 'С245'} (ГОСТ 27772-2021), тяжелый бетон B25 и арматура A500`
+            : `Углеродистая сталь класса ${userSteel || 'С245'} по ГОСТ 27772-2021`;
 
     const docChildren = [];
 
-    // --- ШАПКА ДОКУМЕНТА ---
     docChildren.push(
         new Paragraph({
             alignment: AlignmentType.CENTER,
@@ -1204,20 +1258,17 @@ async function generateWordReport() {
         })
     );
 
-    // --- РАЗДЕЛ 1: ОБЩИЕ ДАННЫЕ ---
     docChildren.push(makeHeading('1. Общие сведения и исходные данные для расчета'));
     docChildren.push(makeBodyText(objName + '.', 'Наименование объекта: '));
     docChildren.push(makeBodyText(
-        'Расчет выполнен методом конечных элементов (МКЭ) в программном комплексе ЛИРА-САПР 2024. ' +
-        'Проверка сечений стальных элементов выполнена в соответствии с требованиями СП 16.13330.2017 «Стальные конструкции» и СП 20.13330.2016 «Нагрузки и воздействия».',
+        `Расчет выполнен методом конечных элементов (МКЭ) в программном комплексе ЛИРА-САПР 2024 в соответствии с требованиями ${normsText}.`,
         'Методика и нормативная база: '
     ));
-    docChildren.push(makeBodyText(`${steelGrade}. Всего в расчетной схеме учтено ${Object.keys(liraModel.elements).length} стержневых элементов.`, 'Материал конструкций: '));
+    docChildren.push(makeBodyText(`${matText}. Всего в расчетной схеме учтено ${Object.keys(liraModel.elements).length} стержневых элементов.`, 'Материал конструкций: '));
 
-    // --- РАЗДЕЛ 2: НАГРУЗКИ И СОЧЕТАНИЯ ---
     if (liraModel.rsu.length > 0 || liraModel.sumLoads.length > 0) {
-        docChildren.push(makeHeading('2. Нагрузки и расчетные сочетания'));
-        docChildren.push(makeBodyText('Перечень загружений, приложенных к расчетной схеме, коэффициенты надежности по нагрузке и суммарные узловые/элементные воздействия сведены в таблицу 1.'));
+        docChildren.push(makeHeading(`${secNum++}. Нагрузки и воздействия (СП 20.13330.2016)`));
+        docChildren.push(makeBodyText(`Перечень загружений, приложенных к расчетной схеме, коэффициенты надежности по нагрузке и суммарные узловые/элементные воздействия сведены в таблицу ${tableNum++}.`));
 
         const loadRows = [
             new TableRow({
@@ -1254,10 +1305,10 @@ async function generateWordReport() {
         docChildren.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: loadRows }));
     }
 
-    // --- РАЗДЕЛ 3: ЖЕСТКОСТИ И СЕЧЕНИЯ С ЧЕРТЕЖАМИ ---
-    if (liraModel.stiffnesses.length > 0) {
-        docChildren.push(makeHeading('3. Жесткостные характеристики и принятые сечения'));
-        docChildren.push(makeBodyText('Геометрические характеристики поперечных сечений элементов каркаса представлены в таблице 2.'));
+
+       if (kmActive && liraModel.stiffnesses.length > 0) {
+        docChildren.push(makeHeading(`${secNum++}. Жесткостные характеристики и принятые стальные сечения`));
+        docChildren.push(makeBodyText(`Геометрические характеристики поперечных сечений элементов каркаса представлены в таблице ${tableNum++}.`));
 
         const stiffRows = [
             new TableRow({
@@ -1292,10 +1343,11 @@ async function generateWordReport() {
 
         docChildren.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: stiffRows }));
     }
-    // --- РАЗДЕЛ 4: УСИЛИЯ И ЭПЮРЫ ---
-    docChildren.push(makeHeading('4. Результаты статического расчета и эпюры усилий'));
+
+    const statSecNum = secNum++;
+    docChildren.push(makeHeading(`${statSecNum}. Результаты статического расчета и эпюры усилий`));
     if (liraModel.forces.length > 0) {
-        docChildren.push(makeBodyText('Максимальные по модулю внутренние усилия (продольная сила N, изгибающий момент My, поперечная сила Qz), зафиксированные в конструктивных группах от действия отдельных загружений, приведены в таблице 3.'));
+        docChildren.push(makeBodyText(`Максимальные по модулю внутренние усилия (продольная сила N, изгибающий момент My, поперечная сила Qz), зафиксированные в конструктивных группах от действия отдельных загружений, приведены в таблице ${tableNum++}.`));
 
         const forceRows = [
             new TableRow({
@@ -1360,8 +1412,8 @@ async function generateWordReport() {
 
     }
     // --- РАЗДЕЛ 4.1: ПЕРЕМЕЩЕНИЯ УЗЛОВ (ПРОГИБЫ) ---
-    if (liraModel.displacements.length > 0) {
-        docChildren.push(makeHeading('4.1. Перемещения узлов и прогибы конструкций'));
+   if (liraModel.displacements.length > 0) {
+        docChildren.push(makeHeading(`${statSecNum}.1. Перемещения узлов и прогибы конструкций`, 2));
         let maxDx = { val: 0, node: 0, load: 0 };
         let maxDy = { val: 0, node: 0, load: 0 };
         let maxDz = { val: 0, node: 0, load: 0 };
@@ -1380,22 +1432,18 @@ async function generateWordReport() {
         ));
     }
 
-    // --- РАЗДЕЛ 4.2: НАГРУЗКИ НА ФУНДАМЕНТЫ (ОПОРНЫЕ РЕАКЦИИ) ---
     if (liraModel.reactions.length > 0) {
-        docChildren.push(makeHeading('4.2. Нагрузки на фундаменты (опорные реакции)'));
-        docChildren.push(makeBodyText('Экстремальные значения опорных реакций (в системе координат расчетной схемы) по опорным узлам сведены в таблицу ниже.'));
+        docChildren.push(makeHeading(`${statSecNum}.2. Нагрузки на фундаменты (опорные реакции)`, 2));
+        docChildren.push(makeBodyText(`Экстремальные значения опорных реакций (в системе координат расчетной схемы) по опорным узлам сведены в таблицу ${tableNum++}.`));
 
-        // Группируем по опорным узлам и находим максимальные по модулю усилия на фундамент
         const nodeReact = {};
         liraModel.reactions.forEach(r => {
-            if (!nodeReact[r.nodeId]) {
-                nodeReact[r.nodeId] = { nodeId: r.nodeId, rx: 0, ry: 0, rzMin: 0, rzMax: 0, mx: 0, my: 0 };
-            }
+            if (!nodeReact[r.nodeId]) nodeReact[r.nodeId] = { nodeId: r.nodeId, rx: 0, ry: 0, rzMin: 0, rzMax: 0, mx: 0, my: 0 };
             const nr = nodeReact[r.nodeId];
             if (Math.abs(r.rx) > Math.abs(nr.rx)) nr.rx = r.rx;
             if (Math.abs(r.ry) > Math.abs(nr.ry)) nr.ry = r.ry;
-            if (r.rz < nr.rzMin) nr.rzMin = r.rz; // Сжатие (вниз)
-            if (r.rz > nr.rzMax) nr.rzMax = r.rz; // Отрыв (вверх)
+            if (r.rz < nr.rzMin) nr.rzMin = r.rz;
+            if (r.rz > nr.rzMax) nr.rzMax = r.rz;
             if (Math.abs(r.mx) > Math.abs(nr.mx)) nr.mx = r.mx;
             if (Math.abs(r.my) > Math.abs(nr.my)) nr.my = r.my;
         });
@@ -1432,11 +1480,11 @@ async function generateWordReport() {
         docChildren.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: reactRows }));
     }
 
-    // --- РАЗДЕЛ 5: ПРОВЕРКА МЕТАЛЛИЧЕСКИХ КОНСТРУКЦИЙ (ЛИРА-СТК) ---
-    if (liraModel.steelCheck.length > 0) {
-        docChildren.push(makeHeading('5. Проверка несущей способности и жесткости конструкций по СП 16.13330.2017'));
-        docChildren.push(makeBodyText('Сводные результаты конструктивного расчета стальных элементов по первому (1ПС — прочность и устойчивость) и второму (2ПС — предельная гибкость) предельным состояниям приведены в таблице 4.'));
-
+    if (kmActive) {
+        docChildren.push(makeHeading(`${secNum++}. Проверка несущей способности и жесткости конструкций по СП 16.13330.2017`));
+        if (liraModel.steelCheck.length > 0) {
+            docChildren.push(makeBodyText(`Сводные результаты конструктивного расчета стальных элементов по первому (1ПС) и второму (2ПС) предельным состояниям приведены в таблице ${tableNum++}.`));
+           
         const steelRows = [
             new TableRow({
                 tableHeader: true,
@@ -1473,19 +1521,24 @@ async function generateWordReport() {
 
           // Закрываем блок if (liraModel.steelCheck.length > 0) без дубля Раздела 6
     } else {
-        docChildren.push(makeHeading('5. Проверка несущей способности и жесткости конструкций по СП 16.13330.2017'));
-        docChildren.push(makeBodyText(
-            'Таблица результатов конструктивного расчета стальных элементов (ЛИРА-СТК) не загружена. ' +
-            'Для автоматического формирования сводной таблицы коэффициентов использования по 1ПС и 2ПС загрузите файл проверки стали (.xlsx).',
-            'Примечание: '
-        ));
+            docChildren.push(makeBodyText('Таблица результатов конструктивного расчета стальных элементов (ЛИРА-СТК) не загружена.', 'Примечание: '));
+        }
     }
 
+    if (kzhActive && typeof buildKzhDocxChildren === 'function') {
+        const kzhChildren = await buildKzhDocxChildren(docx, tableNum, secNum++);
+        docChildren.push(...kzhChildren);
+        if (kzhModel.stiffnesses.length > 0) tableNum++;
+        if (kzhModel.rebarGroups.length > 0) tableNum++;
+        if (kzhModel.soils.length > 0) tableNum++;
+    }
+
+    
     // --- ЕДИНЫЙ РАЗДЕЛ 6: ЗАКЛЮЧЕНИЕ ПО РЕЗУЛЬТАТАМ РАСЧЕТА ---
-    docChildren.push(makeHeading('6. Заключение по результатам расчета'));
+   docChildren.push(makeHeading(`${secNum++}. Заключение по результатам расчета`));
 
     const missingTables = [];
-    if (liraModel.steelCheck.length === 0) missingTables.push('проверка стальных элементов (ЛИРА-СТК)');
+    if (kmActive && liraModel.steelCheck.length === 0) missingTables.push('проверка стальных элементов (ЛИРА-СТК)');
     if (liraModel.reactions.length === 0) missingTables.push('опорные реакции (нагрузки на фундаменты)');
     if (liraModel.displacements.length === 0) missingTables.push('перемещения узлов (прогибы)');
 
@@ -1534,9 +1587,9 @@ async function generateWordReport() {
         ));
     }
 
+
     // 3. Проверка стали (ЛИРА-СТК)
-    if (liraModel.steelCheck.length > 0) {
-        let maxUtil = 0;
+    if (kmActive && liraModel.steelCheck.length > 0) {
         let maxElem = null;
         const overstressedGroups = [];
         const optimizedGroups = [];

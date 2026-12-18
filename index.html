@@ -167,6 +167,18 @@
     <div id="slotsGrid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px;"></div>
     <button type="button" id="btnAddSlot" style="margin-top: 12px; padding: 6px 12px; cursor: pointer;">+ Добавить свой слот для эпюры</button>
 </div>
+<div style="display:flex; gap:20px; align-items:center; margin:12px 0; padding:10px 14px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px;">
+    <strong style="font-size:13px; color:#0f172a;">Разделы в отчете:</strong>
+    <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:13px;">
+        <input type="checkbox" id="chkSectionKM" checked onchange="if(typeof updateUI==='function') updateUI()">
+        <span>Раздел КМ (Металлические конструкции)</span>
+    </label>
+    <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:13px;">
+        <input type="checkbox" id="chkSectionKZH" checked onchange="if(typeof renderKzhPreviewCards==='function') renderKzhPreviewCards(); if(typeof updateUI==='function') updateUI()">
+        <span>Раздел КЖ (Железобетонные конструкции)</span>
+    </label>
+</div>
+
     <!-- Реквизиты объекта для титула и выводов -->
     <div class="panel">
         <h2>Параметры объекта для пояснительной записки</h2>
@@ -191,6 +203,7 @@
         <h2>Автоматически отрисованные сечения (из таблицы жесткостей)</h2>
         <div class="preview-grid" id="sectionsPreview"></div>
     </div>
+<div id="kzhSectionsPreview" class="sections-grid" style="display:none; margin-top:12px;"></div>
 
     <!-- Блок загруженных картинок эпюр -->
     <div class="panel" id="imagesPanel" style="display: none;">
@@ -211,6 +224,7 @@
 <canvas id="secCanvas" width="360" height="280" style="display: none;"></canvas>
 
 <script src="app.js"></script>
+<script src="kzh.js"></script>
 <script src="xlsx.full.min.js"></script>
 <script src="docx.umd.js"></script>
 
