@@ -62,7 +62,7 @@
 
 [Русская версия документации](#генератор-пояснительной-записки-из-лира-сапр-2024-xlsx--docx[![License: MIT](https://shields.io "License: MIT")](LICENSE)
 
-)
+
 
 A zero-backend, 100% client-side web utility for structural engineers (**Steel KM & Reinforced Concrete KZH sections**) that parses calculation result tables exported from **LIRA-SAPR 2024** (`.xlsx`) and automatically compiles a formatted **Explanatory Note / Calculation Report** (`.docx`) compliant with Russian structural design standards (**SP 16.13330.2017**, **SP 63.13330.2018**, **SP 20.13330.2016**, **SP 22.13330.2016**, **GOST R 21.101-2020**)***
 
