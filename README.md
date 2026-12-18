@@ -60,7 +60,7 @@
 [![Stack: Vanilla JS](https://img.shields.io/badge/Stack-Vanilla_JS-F7DF1E)](/badge/Stack-Vanilla_JS-F7DF1E)
 
 
-[Русская версия документации](#генератор-пояснительной-записки-из-лира-сапр-2024-xlsx--docx[![License: MIT]
+[Русская версия документации](#генератор-пояснительной-записки-из-лира-сапр-2024-xlsx--docx[![License: MIT](https://shields.io "License: MIT")](LICENSE)
 
 )
 
