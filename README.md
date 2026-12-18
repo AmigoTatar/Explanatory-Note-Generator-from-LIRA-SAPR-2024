@@ -1,7 +1,8 @@
 # Генератор Пояснительной записки из ЛИРА-САПР 2024 (`.xlsx` → `.docx`)
 
-[![Offline Ready](https://shields.io "Offline Ready")](#основные-возможности)
-[![Stack: Vanilla JS](https://shields.io "Stack: Vanilla JS")](#архитектура-проекта)
+[![Offline Ready](https://img.shields.io/badge/Offline-Ready-brightgreen)](#основные-возможности)
+[![Stack: Vanilla JS](https://img.shields.io/badge/Stack-Vanilla_JS-F7DF1E)](#архитектура-проекта)
+
 
 [English version](#lira-sapr-2024-report-generator-xlsx--docx)
 
@@ -55,9 +56,9 @@
 
 # LIRA-SAPR 2024 Report Generator (`.xlsx` → `.docx`)
 
-[![License: MIT](https://shields.io "License: MIT")](LICENSE)
-[![Stack: Vanilla JS](https://shields.io "Stack: Vanilla JS")](#architecture--tech-stack)
-[![Offline Ready](https://shields.io "Offline Ready")](#key-features)
+[![Offline Ready](https://img.shields.io/badge/Offline-Ready-brightgreen)](/badge/Offline-Ready-brightgreen)
+[![Stack: Vanilla JS](https://img.shields.io/badge/Stack-Vanilla_JS-F7DF1E)]/badge/Stack-Vanilla_JS-F7DF1E)
+
 
 [Русская версия документации](#генератор-пояснительной-записки-из-лира-сапр-2024-xlsx--docx[![License: MIT]
 
