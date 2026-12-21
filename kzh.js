@@ -38,18 +38,25 @@ function parseKzhStiffnessRows(headers, rows) {
         let name = String(r[colName] || '').trim().replace(/^\d+\^?\.\s*/, '');
         if (isNaN(id) || !name) return;
 
-        const low = name.toLowerCase();
+               const colGost = findCol(headers, ['гост']);
+        const gost = colGost !== -1 ? String(r[colGost] || '').trim() : '';
         const comm = colComm !== -1 ? String(r[colComm] || '').trim() : '';
         const eMod = colE !== -1 ? parseNum(r[colE]) : 0;
-        const isConcreteE = eMod > 0 && eMod < 15000000;
+
+        // Отсекаем стальные профили (есть ГОСТ, стальной E >= 1.5e7 или маркировка Б/Ш/К/У/П)
+        const isSteelProfile = Boolean(gost) || eMod >= 15000000 || /\d+\s*[бшкдупБШКДУП]\d*/.test(name);
+        if (isSteelProfile) return;
+
+        const isConcreteE = eMod > 500000 && eMod < 15000000;
+        const isTavrOnly = /тавр/i.test(name) && !/двутавр/i.test(name);
+        const low = name.toLowerCase();
 
         const m2 = name.match(/(\d+(?:[.,]\d+)?)\s*[xх*×]\s*(\d+(?:[.,]\d+)?)/i);
         const dim1Mm = m2 ? Math.round(parseFloat(m2[1].replace(',', '.')) * 10) : 300;
         const dim2Mm = m2 ? Math.round(parseFloat(m2[2].replace(',', '.')) * 10) : 600;
 
-
-               // 3. Железобетонный двутавр (Двутавр 20 X 60 с бетонным модулем E) — проверяем ДО тавра!
-        if (low.includes('двутавр') && isConcreteE) {
+        // 3. Железобетонный двутавр (только если есть бетонный модуль E и размеры через X)
+        if (low.includes('двутавр') && isConcreteE && m2) {
             upsertKzhStiff({
                 id, type: 'ibeam',
                 rawDesc: `${name} (ЖБ двутавр, b=${dim1Mm} мм, H=${dim2Mm} мм)`,
@@ -59,7 +66,7 @@ function parseKzhStiffnessRows(headers, rows) {
             });
         }
         // 4. Тавр с полкой вверху (Тавр_T 30 X 120)
-        else if (low.includes('тавр_t') || low.includes('тавр_т') || (low.includes('тавр') && low.includes('вверх'))) {
+        else if (isTavrOnly && (low.includes('тавр_t') || low.includes('тавр_т') || low.includes('вверх'))) {
             const bFlange = dim2Mm;
             const hTotal = dim2Mm;
             upsertKzhStiff({
@@ -71,7 +78,7 @@ function parseKzhStiffnessRows(headers, rows) {
             });
         }
         // 5. Тавр с полкой внизу (Тавр_L 30 X 120)
-        else if (low.includes('тавр_l') || low.includes('тавр')) {
+        else if (isTavrOnly) {
             const bFlange = dim2Mm;
             const hTotal = dim2Mm;
             upsertKzhStiff({
@@ -82,6 +89,7 @@ function parseKzhStiffnessRows(headers, rows) {
                 groupName: comm || `Тавр с полкой внизу (тип №${id})`, imgDataUrl: null
             });
         }
+
 
         // 6. Прямоугольный брус (Брус 50 X 50)
         else if (low.includes('брус')) {
@@ -95,7 +103,7 @@ function parseKzhStiffnessRows(headers, rows) {
         }
         // 7. Пластина ЖБ
         else if (low.includes('пластина')) {
-            const m = name.match(/h\s*(\d+(?:[.,]\d+)?)/i) || name.match(/(\d+(?:[.,]\d+)?)/);
+            const m = name.match(/[hн]\s*(\d+(?:[.,]\d+)?)/i) || name.match(/(\d+(?:[.,]\d+)?)/);
             const hCm = colH !== -1 && parseNum(r[colH]) > 0 ? parseNum(r[colH]) : (m ? parseFloat(m[1].replace(',', '.')) : 20);
             const hMm = Math.round(hCm * 10);
             upsertKzhStiff({
@@ -106,6 +114,7 @@ function parseKzhStiffnessRows(headers, rows) {
                 groupName: comm || `Плита / стена ЖБ (тип №${id})`, imgDataUrl: null
             });
         }
+
     });
 }
 
@@ -345,18 +354,19 @@ function parseKzhRebarBarRows(headers, rows) {
             const rawElemType = mGr ? mGr[3].trim() : 'Стержень';
             const elemType = rawElemType.replace(/^K/i, 'К');
             const mConc = firstCell.match(/Бетон\s+([^\s/]+)/i);
-            const mMain = firstCell.match(/продольная\s+([^\s/]+)/i);
-            const mStir = firstCell.match(/поперечная\s+([^\s/]+)/i);
+            const mMain = firstCell.match(/продольная\s+(?:Ax:\s*)?([^\s/,]+)/i);
+            const mStir = firstCell.match(/поперечная\s+([^\s/,]+)/i);
 
             currentHeaderMeta[grId] = {
                 title: `${grCode} (${elemType})`,
                 elemType,
                 concrete: mConc ? mConc[1] : (kzhModel.materials.concrete || 'B25'),
-                mainRebar: mMain ? mMain[1] : (kzhModel.materials.mainRebar || 'A-III'),
-                stirrupRebar: mStir ? mStir[1] : (kzhModel.materials.stirrupRebar || 'A-I')
+                mainRebar: mMain ? mMain[1] : (kzhModel.materials.mainRebar || 'A500'),
+                stirrupRebar: mStir ? mStir[1] : (kzhModel.materials.stirrupRebar || 'A240')
             };
             return;
         }
+
 
         if (isNaN(elId)) return;
         const grId = firstCell || '1';

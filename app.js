@@ -74,7 +74,7 @@ function detectAndParseTable(rows, fileName) {
         if (
             (rowStr.includes('элемент') && (rowStr.includes('основная арматура') || rowStr.includes('asw1') || (rowStr.includes('au1') && rowStr.includes('as1')))) ||
             rowStr.includes('класс бетона') ||
-            (rowStr.includes('номер') && rowStr.includes('имя') && (rowStr.includes('гост') || rowStr.includes('материал') || rowStr.includes('e,') || rowStr.includes('тип'))) ||
+            (rowStr.includes('номер') && rowStr.includes('имя') && (rowStr.includes('гост') || rowStr.includes('материал') || rowStr.includes('e,') || rowStr.includes('e(') || rowStr.includes('тип') || rowStr.includes('h,') || rowStr.includes('толщ') || rowStr.includes('комментар'))) ||
             rowStr.includes('модуль деформации') ||
             rowStr.includes('1пс') ||
             rowStr.includes('коэ/тип кэ') ||
@@ -84,6 +84,7 @@ function detectAndParseTable(rows, fileName) {
             rowStr.includes('rx') ||
             rowStr.includes('dx')
         ) {
+
             headerIdx = i;
             headers = rows[i].map(c => String(c).trim());
             break;
@@ -99,16 +100,17 @@ function detectAndParseTable(rows, fileName) {
     if (hJoined.includes('1пс') || hJoined.includes('2пс')) {
         parseSteelTable(headers, dataRows);
     }
-    // 2. Жесткостные характеристики (КМ с ГОСТом и КЖ без ГОСТа)
+    // 2. Жесткостные характеристики (КМ с ГОСТом и КЖ без ГОСТа, включая вкладку пластин)
     else if (
-        (hJoined.includes('цвет') && hJoined.includes('гост')) ||
-        (hJoined.includes('номер') && hJoined.includes('имя') && (hJoined.includes('материал') || hJoined.includes('e,') || hJoined.includes('тип')))
+        (hJoined.includes('цвет') && (hJoined.includes('гост') || hJoined.includes('имя'))) ||
+        (hJoined.includes('номер') && hJoined.includes('имя') && (hJoined.includes('материал') || hJoined.includes('e,') || hJoined.includes('e(') || hJoined.includes('тип') || hJoined.includes('h,') || hJoined.includes('толщ') || hJoined.includes('комментар')))
     ) {
         parseStiffnessTable(headers, dataRows);
         if (typeof parseKzhStiffnessRows === 'function') {
             parseKzhStiffnessRows(headers, dataRows);
         }
     }
+
     else if (hJoined.includes('класс бетона')) {
         if (typeof parseKzhMaterialsRows === 'function') parseKzhMaterialsRows(headers, dataRows);
     }
@@ -127,10 +129,11 @@ function detectAndParseTable(rows, fileName) {
     else if (hJoined.includes('номер жесткости') && hJoined.includes('узлы')) {
         parseElementsTable(headers, dataRows);
     }
-    // 4. Суммарные нагрузки
-    else if (hJoined.includes('px') && hJoined.includes('pz')) {
+    // 4. Суммарные нагрузки (в ЛИРЕ бывает только Pz, т или Px/Py/Pz)
+    else if (hJoined.includes('количество узловых нагрузок') || (hJoined.includes('pz') && (hJoined.includes('px') || hJoined.includes('нагруз')))) {
         parseSumLoadsTable(headers, dataRows);
     }
+
     // 5. РСУ
     else if (hJoined.includes('имя загр') && hJoined.includes('к.н')) {
         parseRsuTable(headers, dataRows);
@@ -182,8 +185,10 @@ function parseStiffnessTable(headers, rows) {
         const comm = colComm !== -1 ? String(r[colComm] || '').trim() : '';
         const colE = findCol(headers, ['e,', 'e(e1)']);
         const eVal = colE !== -1 ? parseNum(r[colE]) : 0;
-        const isConcreteE = eVal > 0 && eVal < 15000000;
-        if (/брус|тавр|пластина|кэ\s*5/i.test(name) || isConcreteE) return;
+        const isConcreteE = eVal > 500000 && eVal < 15000000;
+        const isKzhOnly = /\b(?:брус|пластина|кэ\s*5)\b/i.test(name) || (/тавр/i.test(name) && !/двутавр/i.test(name));
+        if (isKzhOnly || isConcreteE) return;
+
 
 
         // Реальные полугабариты в мм из ЛИРЫ (Z1, Y1 в см)
@@ -1364,6 +1369,7 @@ async function generateWordReport() {
 
         Object.keys(groups).forEach(gName => {
             const g = groups[gName];
+            if (g.profile === 'Не задано' && g.maxN === 0 && g.maxMy === 0 && g.maxQz === 0) return;
             forceRows.push(new TableRow({
                 children: [
                     makeCell(gName, { bold: true }),
@@ -1374,6 +1380,7 @@ async function generateWordReport() {
                 ]
             }));
         });
+
 
         docChildren.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: forceRows }));
     }
