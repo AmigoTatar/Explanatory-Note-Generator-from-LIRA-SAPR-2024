@@ -172,14 +172,14 @@ function parseStiffnessTable(headers, rows) {
     const colName = findCol(headers, ['имя']);
     const colGost = findCol(headers, ['гост']);
     const colComm = findCol(headers, ['комментарий']);
-    const colZ1 = findCol(headers, ['z1']);
-    const colY1 = findCol(headers, ['y1']);
+    const colEF = findCol(headers, ['ef']);
+    const colEIy = findCol(headers, ['eiy']);
+    const colEIz = findCol(headers, ['eiz']);
 
     const list = [];
-    rows.forEach(r => {
+    rows.forEach((r, idx) => {
         const id = parseInt(r[colId]);
         let name = String(r[colName] || '').trim();
-        // Убираем префикс вида "1. " из имени жесткости
         name = name.replace(/^\d+\^?\.\s*/, '');
         const gost = colGost !== -1 ? String(r[colGost] || '').trim() : '';
         const comm = colComm !== -1 ? String(r[colComm] || '').trim() : '';
@@ -189,21 +189,33 @@ function parseStiffnessTable(headers, rows) {
         const isKzhOnly = /\b(?:брус|пластина|кэ\s*5)\b/i.test(name) || (/тавр/i.test(name) && !/двутавр/i.test(name));
         if (isKzhOnly || isConcreteE) return;
 
-
-
-        // Реальные полугабариты в мм из ЛИРЫ (Z1, Y1 в см)
-        const hMm = colZ1 !== -1 ? Math.round(parseNum(r[colZ1]) * 20) : 0;
-        const bMm = colY1 !== -1 ? Math.round(parseNum(r[colY1]) * 20) : 0;
+        const ef = colEF !== -1 ? parseNum(r[colEF]) : 0;
+        const eiy = colEIy !== -1 ? parseNum(r[colEIy]) : 0;
+        const eiz = colEIz !== -1 ? parseNum(r[colEIz]) : 0;
 
         if (!isNaN(id) && name) {
-            const fullDesc = gost ? `${name} (${gost})` : name;
+            let extName = name;
+            if (extName.toLowerCase().includes('составн')) {
+                for (let k = idx + 1; k <= idx + 5 && k < rows.length; k++) {
+                    const nextRow = rows[k];
+                    if (!nextRow) break;
+                    const nextTxt = nextRow.map(c => String(c || '').trim()).filter(Boolean).join(' ');
+                    if (!nextTxt) continue;
+                    if (!/пояс|стенк/i.test(nextTxt) && /^\d+$/.test(String(nextRow[colId] || '').trim())) break;
+                    extName += ` (${nextTxt})`;
+                }
+            }
+            const fullDesc = gost ? `${extName} (${gost})` : extName;
             list.push({
                 id,
                 rawDesc: fullDesc,
-                pureName: name,
+                pureName: extName,
                 gost,
-                hMm,
-                bMm,
+                ef,
+                eiy,
+                eiz,
+                hMm: 0,
+                bMm: 0,
                 groupName: comm || `Тип жесткости №${id}`,
                 imgDataUrl: null
             });
@@ -211,6 +223,7 @@ function parseStiffnessTable(headers, rows) {
     });
     if (list.length > 0) liraModel.stiffnesses = list;
 }
+
 
 // 2. Элементы (Элемент | Тип КЭ | Количество сечений | Номер жесткости ... | Узлы)
 function parseElementsTable(headers, rows) {
@@ -237,7 +250,7 @@ function parseRsuTable(headers, rows) {
     const colCoeff = findCol(headers, ['к.н']);
 
     const list = [];
-    rows.forEach(r => {
+    rows.forEach((r, idx)=> {
         const loadId = parseInt(r[colId]);
         const name = String(r[colName] || '').trim();
         const type = colType !== -1 ? String(r[colType] || '').trim() : '';
@@ -592,8 +605,10 @@ function parseProfileGeometry(stiffObj) {
         const b = nums[0] || 75;
         const h = nums.length >= 3 ? nums[1] : b;
         const t = nums.length >= 3 ? nums[2] : (nums[1] || 6);
-        return { type: 'double_angle', h, b, t, labelH: `${h}`, labelB: `${2 * b}+8` };
+        const totalB = 2 * b + 8;
+        return { type: 'double_angle', h, b: totalB, t, labelH: `${h}`, labelB: `${totalB} (2×${b}+8)` };
     }
+
     // 3. Одиночный уголок
     if (low.includes('уголок')) {
         const b = nums[0] || 75;
@@ -623,23 +638,101 @@ function parseProfileGeometry(stiffObj) {
         const b = Math.round(h * 0.42);
         return { type: 'channel', h, b, t: Math.max(5, Math.round(h * 0.04)), labelH: `${h}`, labelB: `${b}` };
     }
-    // 7. Составной двутавр
+      // 7. Составной двутавр
     if (low.includes('составн')) {
-        const h = nums[0] || realH || 500;
-        const b = nums[1] || (realB > 100 ? realB : Math.round(h * 0.45));
-        const tw = nums[2] || 8;
-        const tf = nums[3] || 12;
-        return { type: 'ibeam', h, b, tw, tf, labelH: `${h}`, labelB: `${b}` };
-    }
-    // 8. Прокатный двутавр (25Б1, 18Б1, 35К1, 30Ш1, 30)
+        const pairs = [...low.matchAll(/(\d+(?:[.,]\d+)?)\s*[xх*×]\s*(\d+(?:[.,]\d+)?)/gi)].map(m => ({
+            a: parseFloat(m[1].replace(',', '.')),
+            b: parseFloat(m[2].replace(',', '.'))
+        }));
+
+        if (pairs.length >= 2) {
+            const scale = pairs[0].a < 100 ? 10 : 1;
+            const b = Math.round(pairs[0].a * scale);
+            const tf = Math.round(pairs[0].b * scale);
+            const hw = Math.round(pairs[1].a * scale);
+            const tw = Math.round(pairs[1].b * scale);
+            const h = hw + 2 * tf;
+            return { type: 'ibeam', h, b, tw, tf, labelH: `${h}`, labelB: `${b}` };
+        }
+
+        // Расчёт точных габаритов по EF (т), EIy (т*м2), EIz (т*м2) при E = 2.1e7 т/м2
+               // Точное восстановление H, B, tf, tw по EF (т), EIy (т*м2), EIz (т*м2) при E = 2.1e7 т/м2
+        if (stiffObj && stiffObj.ef > 0 && stiffObj.eiy > 0 && stiffObj.eiz > 0) {
+            const E = 2.1e7;
+            const A = (stiffObj.ef / E) * 1e4;   // см2
+            const Iy = (stiffObj.eiy / E) * 1e8; // см4
+            const Iz = (stiffObj.eiz / E) * 1e8; // см4
+
+            const sheetT = [0.6, 0.8, 1.0, 1.2, 1.4, 1.6, 1.8, 2.0, 2.2, 2.5, 3.0]; // см
+            let best = null;
+            let minErr = Infinity;
+
+            for (const tf of sheetT) {
+                // Из Iz ≈ 2 * tf * B^3 / 12 находим B в см
+                const B = Math.cbrt((6 * Iz) / tf);
+                if (B < 10 || B > 150) continue;
+                const Af = 2 * B * tf;
+                if (Af >= A * 0.92) continue;
+
+                for (const tw of sheetT) {
+                    if (tw > tf) continue;
+                    const hw = (A - Af) / tw;
+                    if (hw < 15 || hw > 300) continue;
+                    const H = hw + 2 * tf;
+                    const iyCalc = (B * Math.pow(H, 3) - (B - tw) * Math.pow(hw, 3)) / 12;
+                    const err = Math.abs(iyCalc - Iy) / Iy;
+                    if (err < minErr) {
+                        minErr = err;
+                        best = {
+                            h: Math.round(H * 10),
+                            b: Math.round(B * 10),
+                            tf: Math.round(tf * 10),
+                            tw: Math.round(tw * 10)
+                        };
+                    }
+                }
+            }
+
+            if (best && minErr < 0.05) {
+                return { type: 'ibeam', h: best.h, b: best.b, tw: best.tw, tf: best.tf, labelH: `${best.h}`, labelB: `${best.b}` };
+            }
+        }
+        }
+
+
+
+    // 8. Прокатный двутавр (25Б1, 35К1, 30Ш1, 30 и т.д. по ГОСТ)
+    const IBEAM_GOST = {
+        '10': [100, 55], '12': [120, 64], '14': [140, 73], '16': [160, 81],
+        '18': [180, 90], '20': [200, 100], '22': [220, 110], '24': [240, 115],
+        '27': [270, 125], '30': [300, 135], '33': [330, 140], '36': [360, 145],
+        '40': [400, 155], '45': [450, 160], '50': [500, 170], '55': [550, 180], '60': [600, 190],
+        '20б1': [200, 100], '25б1': [250, 125], '25б2': [250, 125],
+        '30б1': [300, 150], '30б2': [300, 150], '35б1': [350, 175], '35б2': [350, 175],
+        '40б1': [400, 180], '40б2': [400, 180], '45б1': [450, 190], '45б2': [450, 190],
+        '50б1': [500, 200], '50б2': [500, 200], '60б1': [600, 220], '60б2': [600, 220],
+        '20ш1': [194, 150], '25ш1': [244, 175], '30ш1': [294, 200], '30ш2': [300, 200],
+        '35ш1': [344, 250], '35ш2': [350, 250], '40ш1': [394, 300], '40ш2': [400, 300],
+        '20к1': [196, 200], '20к2': [200, 200], '25к1': [246, 250], '25к2': [250, 250],
+        '30к1': [296, 300], '30к2': [300, 300], '35к1': [350, 343], '35к2': [350, 350],
+        '40к1': [394, 400], '40к2': [400, 400]
+    };
+
+    const markMatch = low.match(/(\d+(?:[.,]\d+)?\s*[бшкд]?[1-5]?)/);
+    const markKey = markMatch ? markMatch[1].replace(/\s+/g, '').replace(',', '.') : '';
+    const gostDims = IBEAM_GOST[markKey];
+
     const ibMatch = cleanDesc.match(/(\d+(?:[.,]\d+)?)\s*[бшкдБШКД]/) || cleanDesc.match(/(\d+(?:[.,]\d+)?)/);
     const num = ibMatch ? parseFloat(ibMatch[1].replace(',', '.')) : (nums[0] || 30);
-    const h = num > 100 ? num : Math.round(num * 10);
-    const b = low.includes('к') ? h : (low.includes('ш') ? Math.round(h * 0.75) : Math.round(h * 0.52));
+    const h = gostDims ? gostDims[0] : (num > 100 ? num : Math.round(num * 10));
+    const b = gostDims ? gostDims[1] : (low.includes('к') ? h : (low.includes('ш') ? Math.round(h * 0.75) : Math.round(h * 0.45)));
     const tw = Math.max(5, Math.round(h * 0.025));
     const tf = Math.max(8, Math.round(h * 0.04));
     return { type: 'ibeam', h, b, tw, tf, labelH: `${h}`, labelB: `${b}` };
 }
+
+
+
 
 
 
