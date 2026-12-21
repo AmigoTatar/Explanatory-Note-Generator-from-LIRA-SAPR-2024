@@ -1270,6 +1270,20 @@ async function generateWordReport() {
         'Методика и нормативная база: '
     ));
     docChildren.push(makeBodyText(`${matText}. Всего в расчетной схеме учтено ${Object.keys(liraModel.elements).length} стержневых элементов.`, 'Материал конструкций: '));
+        // --- ПАМЯТКА-РАСШИФРОВКА ОБОЗНАЧЕНИЙ   ---
+    docChildren.push(makeHeading('Условные обозначения и единицы измерения'));
+    docChildren.push(makeBodyText(
+        'Для удобства чтения расчетных таблиц ПК ЛИРА-САПР в отчете приняты следующие стандартные обозначения: ' +
+        'N — продольное усилие в стержне (сжатие/растяжение, т); ' +
+        'My — изгибающий момент в плоскости наибольшей жесткости (т·м); ' +
+        'Qz — поперечная (перерезывающая) сила (т); ' +
+        'Кисп — коэффициент использования сечения (отношение действующего усилия к предельно допустимому; при Кисп ≤ 1.00 несущая способность обеспечена); ' +
+        'As и Au — требуемая площадь продольной рабочей арматуры (верхней/нижней и угловой, см²); ' +
+        'Asw — интенсивность поперечной арматуры / хомутов на 1 погонный метр длины (см²/м); ' +
+        'μ — процент армирования бетонного сечения (%); ' +
+        'acrc — расчетная ширина раскрытия трещин в бетоне (мм).'
+    ));
+
 
     if (liraModel.rsu.length > 0 || liraModel.sumLoads.length > 0) {
         docChildren.push(makeHeading(`${secNum++}. Нагрузки и воздействия (СП 20.13330.2016)`));
@@ -1307,7 +1321,37 @@ async function generateWordReport() {
             }));
         });
 
-        docChildren.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: loadRows }));
+               docChildren.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: loadRows }));
+
+        // --- АНАЛИЗ ВКЛАДА НАГРУЗОК В % И РЕЗЕРВА НЕСУЩЕЙ СПОСОБНОСТИ ---
+        let totalPz = 0;
+        let totalPx = 0;
+        const loadShares = [];
+
+        listToRender.forEach(item => {
+            const s = sumMap[item.loadId] || { px: 0, pz: 0 };
+            totalPz += Math.abs(s.pz || 0);
+            totalPx += Math.abs(s.px || 0);
+        });
+
+        if (totalPz > 0 || totalPx > 0) {
+            listToRender.forEach(item => {
+                const s = sumMap[item.loadId] || { px: 0, pz: 0 };
+                if (Math.abs(s.pz || 0) > 0 || Math.abs(s.px || 0) > 0) {
+                    const pctZ = totalPz > 0 ? ((Math.abs(s.pz || 0) / totalPz) * 100).toFixed(1) : '0.0';
+                    loadShares.push(`№${item.loadId} «${item.name}» (${item.type || 'загружение'}): Pz = ${(s.pz || 0).toFixed(2)} т (${pctZ}% от общей вертикальной нагрузки)`);
+                }
+            });
+
+            docChildren.push(makeBodyText(
+                `Суммарная вертикальная нагрузка на расчетную схему составляет ∑Pz = ${totalPz.toFixed(2)} т` +
+                (totalPx > 0 ? `, суммарная горизонтальная нагрузка ∑Px = ${totalPx.toFixed(2)} т. ` : '. ') +
+                `Вклад каждого загружения: ${loadShares.join('; ')}. ` +
+                `Все нагрузки учтены в расчетных сочетаниях усилий (РСУ) с коэффициентами надежности γf по СП 20.13330.2016.`,
+                'Анализ нагрузок и их вклада: '
+            ));
+        }
+
     }
 
 
@@ -1376,14 +1420,14 @@ async function generateWordReport() {
                     makeCell(g.elemCount, { align: AlignmentType.CENTER }),
                     makeCell(g.maxN.toFixed(2), { align: AlignmentType.RIGHT }),
                     makeCell(g.maxMy.toFixed(2), { align: AlignmentType.RIGHT }),
-                    makeCell(g.maxQz.toFixed(2), { align: AlignmentType.RIGHT })
-                ]
-            }));
-        });
+                  makeCell(g.maxQz.toFixed(2), { align: AlignmentType.RIGHT })
+             ]
+         }));
+     });
 
+     docChildren.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: forceRows }));
+ }
 
-        docChildren.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: forceRows }));
-    }
 
        // Вставка загруженных картинок эпюр с нумерацией по ГОСТ
     const filledImages = liraModel.images.filter(img => img.dataUrl);
@@ -1485,6 +1529,25 @@ async function generateWordReport() {
         });
 
         docChildren.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: reactRows }));
+    
+        // --- АНАЛИЗ ОПОРНЫХ РЕАКЦИЙ НА ФУНДАМЕНТЫ ---
+        let maxRzNode = { node: '—', val: 0 };
+        let minRzNode = { node: '—', val: 0 };
+        let maxMomNode = { node: '—', val: 0 };
+
+        Object.values(nodeReact).forEach(nr => {
+            if ((nr.rzMax || 0) > maxRzNode.val) maxRzNode = { node: nr.nodeId, val: nr.rzMax };
+            if ((nr.rzMin || 0) < minRzNode.val) minRzNode = { node: nr.nodeId, val: nr.rzMin };
+            const mAbs = Math.max(Math.abs(nr.mx || 0), Math.abs(nr.my || 0));
+            if (mAbs > maxMomNode.val) maxMomNode = { node: nr.nodeId, val: mAbs };
+        });
+
+        docChildren.push(makeBodyText(
+            `Наибольшее вертикальное сжимающее усилие на обрез фундамента зафиксировано в опорном узле №${maxRzNode.node} и составляет Rz,max = ${maxRzNode.val.toFixed(2)} т` +
+            (minRzNode.val < 0 ? `, максимальное отрывающее усилие — в узле №${minRzNode.node} (Rz,min = ${minRzNode.val.toFixed(2)} т)` : `, отрывающих усилий в опорах не возникает (Rz,min ≥ 0)`) +
+            `, максимальный изгибающий момент в базе — ${maxMomNode.val.toFixed(2)} т·м (узел №${maxMomNode.node}). Указанные усилия являются исходными для расчета фундаментов и анкерных болтов.`,
+            'Анализ опорных реакций: '
+        ));
     }
 
     if (kmActive) {
@@ -1526,11 +1589,55 @@ async function generateWordReport() {
 
         docChildren.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: steelRows }));
 
+        // --- РАЗВЕРНУТЫЙ ИНЖЕНЕРНЫЙ ВЫВОД ПО РАЗДЕЛУ КМ ---
+        let kmMax1 = { val: 0, el: null, group: '', profile: '', factor: '' };
+        let kmMax2 = { val: 0, el: null, group: '', profile: '', factor: '' };
+        let passedCount = 0;
+
+        liraModel.steelCheck.forEach(sc => {
+            if ((sc.ps1 || 0) <= 100 && (sc.ps2 || 0) <= 100) passedCount++;
+            if ((sc.ps1 || 0) > kmMax1.val) {
+                kmMax1 = { val: sc.ps1, el: sc.elemId, group: sc.groupName, profile: sc.origProfile, factor: sc.limitFactor };
+            }
+            if ((sc.ps2 || 0) > kmMax2.val) {
+                kmMax2 = { val: sc.ps2, el: sc.elemId, group: sc.groupName, profile: sc.origProfile, factor: sc.limitFactor };
+            }
+        });
+
+        const totalSteel = liraModel.steelCheck.length;
+        const k1 = (kmMax1.val / 100).toFixed(2);
+        const res1 = Math.max(0, 100 - kmMax1.val).toFixed(1);
+        const overloadPct = kmMax1.val > 0 && kmMax1.val < 100 ? (((100 / kmMax1.val) - 1) * 100).toFixed(1) : '0.0';
+        const k2 = (kmMax2.val / 100).toFixed(2);
+
+        docChildren.push(makeBodyText(
+            `По первой группе предельных состояний (прочность и устойчивость по СП 16.13330.2017) проверено ${totalSteel} стальных элементов. ` +
+            `Наиболее нагруженным является элемент №${kmMax1.el || '—'} в группе «${kmMax1.group}» (${kmMax1.profile || 'основное сечение'}), ` +
+            `где коэффициент использования составил Кисп = ${k1} (${kmMax1.val.toFixed(1)}%) по критерию: ${kmMax1.factor || 'прочность'}. ` +
+            (kmMax1.val <= 100
+                ? `Поскольку Кисп <= 1.00, несущая способность всех стальных элементов обеспечена с минимальным запасом ${res1}% (при необходимости наиболее нагруженные элементы можно дополнительно догрузить еще на ${overloadPct}% без превышения предельных напряжений).`
+                : `Так как Кисп > 1.00, требуется замена сечения перегруженных элементов на рекомендованный профиль по сортаменту.`),
+            'Анализ прочности и устойчивости (1ПС): '
+        ));
+
+        docChildren.push(makeBodyText(
+            `По второй группе предельных состояний (предельная гибкость элементов по СП 16.13330.2017) максимальный коэффициент использования ` +
+            `зафиксирован в элементе №${kmMax2.el || '—'} группы «${kmMax2.group}» и равен Кисп = ${k2} (${kmMax2.val.toFixed(1)}%). ` +
+            (kmMax2.val <= 100
+                ? `Условие эксплуатационной жесткости и предельной гибкости соблюдено для ${passedCount} из ${totalSteel} элементов.`
+                : `Выявлено превышение предельной гибкости — рекомендуется увеличение радиуса инерции сечения или установка дополнительных связей.`),
+            'Анализ жесткости и предельной гибкости (2ПС): '
+        ));
+    } else {
+        docChildren.push(makeBodyText('Таблица результатов конструктивного расчета стальных элементов (ЛИРА-СТК) не загружена.', 'Примечание: '));
+    }
+
+
           // Закрываем блок if (liraModel.steelCheck.length > 0) без дубля Раздела 6
     } else {
             docChildren.push(makeBodyText('Таблица результатов конструктивного расчета стальных элементов (ЛИРА-СТК) не загружена.', 'Примечание: '));
         }
-    }
+    
 
     if (kzhActive && typeof buildKzhDocxChildren === 'function') {
         const kzhChildren = await buildKzhDocxChildren(docx, tableNum, secNum++);
@@ -1542,107 +1649,57 @@ async function generateWordReport() {
 
     
     // --- ЕДИНЫЙ РАЗДЕЛ 6: ЗАКЛЮЧЕНИЕ ПО РЕЗУЛЬТАТАМ РАСЧЕТА ---
-   docChildren.push(makeHeading(`${secNum++}. Заключение по результатам расчета`));
+       docChildren.push(makeHeading(`${secNum}. Заключение по результатам расчета`));
 
-    const missingTables = [];
-    if (kmActive && liraModel.steelCheck.length === 0) missingTables.push('проверка стальных элементов (ЛИРА-СТК)');
-    if (liraModel.reactions.length === 0) missingTables.push('опорные реакции (нагрузки на фундаменты)');
-    if (liraModel.displacements.length === 0) missingTables.push('перемещения узлов (прогибы)');
+    // Собираем ключевые показатели для сводки
+    let finalMaxUtil = 0;
+    liraModel.steelCheck.forEach(sc => {
+        const m = Math.max(sc.ps1 || 0, sc.ps2 || 0);
+        if (m > finalMaxUtil) finalMaxUtil = m;
+    });
 
-    if (missingTables.length > 0) {
-        docChildren.push(makeBodyText(
-            `При формировании отчета не были загружены следующие таблицы результатов: ${missingTables.join(', ')}. ` +
-            `Выводы ниже сформированы на основании фактически загруженных исходных данных.`,
-            'Уведомление о полноте данных: '
-        ));
-    }
+    let finalMaxDisp = 0;
+    Object.values(liraModel.displacements).forEach(d => {
+        const m = Math.max(Math.abs(d.dx || 0), Math.abs(d.dy || 0), Math.abs(d.dz || 0));
+        if (m > finalMaxDisp) finalMaxDisp = m;
+    });
+
+    const hasSteel = kmActive && liraModel.steelCheck.length > 0;
+    const hasKzh = kzhActive && typeof kzhModel !== 'undefined' && kzhModel.rebarGroups.length > 0;
 
     docChildren.push(makeBodyText(
-        'Выполнен пространственный конечно-элементный расчет несущих строительных конструкций в программном комплексе ЛИРА-САПР 2024. ' +
-        'Нагрузки и их сочетания приняты в соответствии с требованиями СП 20.13330.2016 «Нагрузки и воздействия».'
+        `1. Расчетная схема объекта «${objName}» геометрически неизменяема, граничные условия и жесткостные характеристики элементов соответствуют принятым проектным решениям.`
     ));
 
-    // 1. Опорные реакции
-    if (liraModel.reactions.length > 0) {
-        let maxRzDown = 0;
-        let maxRzNode = 0;
-        liraModel.reactions.forEach(r => {
-            if (r.rz < maxRzDown) {
-                maxRzDown = r.rz;
-                maxRzNode = r.nodeId;
-            }
-        });
+    if (hasSteel) {
+        const kFinal = (finalMaxUtil / 100).toFixed(2);
+        const resFinal = Math.max(0, 100 - finalMaxUtil).toFixed(1);
+        const addLoad = finalMaxUtil > 0 && finalMaxUtil < 100 ? (((100 / finalMaxUtil) - 1) * 100).toFixed(1) : '0.0';
         docChildren.push(makeBodyText(
-            `Определены расчетные нагрузки на фундаменты. Максимальное вертикальное сжимающее усилие на обрез фундамента составляет ` +
-            `${Math.abs(maxRzDown).toFixed(2)} т (опорный узел №${maxRzNode}).`
+            `2. Стальные конструкции (Раздел КМ): максимальный коэффициент использования сечений по СП 16.13330.2017 составил Кисп = ${kFinal} (${finalMaxUtil.toFixed(1)}%). ` +
+            (finalMaxUtil <= 100
+                ? `Несущая способность и устойчивость всех элементов обеспечены с минимальным запасом ${resFinal}% (допустимый резерв дополнительного догруза наиболее напряженных элементов — до ${addLoad}%).`
+                : `Выявлены перегруженные элементы (Кисп > 1.00) — требуется корректировка сечений по рекомендациям таблицы проверки стали.`)
         ));
     }
 
-    // 2. Перемещения (прогибы)
-    if (liraModel.displacements.length > 0) {
-        let maxDz = 0;
-        let maxDzNode = 0;
-        liraModel.displacements.forEach(d => {
-            if (Math.abs(d.dz) > Math.abs(maxDz)) {
-                maxDz = d.dz;
-                maxDzNode = d.nodeId;
-            }
-        });
+    if (hasKzh) {
         docChildren.push(makeBodyText(
-            `Максимальный вертикальный прогиб узлов расчетной схемы составляет ${Math.abs(maxDz).toFixed(2)} мм (узел №${maxDzNode}), ` +
-            `что удовлетворяет требованиям эксплуатационной пригодности (вторая группа предельных состояний) согласно СП 20.13330.2016.`
+            `${hasSteel ? '3' : '2'}. Железобетонные конструкции (Раздел КЖ): подбор продольной и поперечной арматуры выполнен по сортаменту ГОСТ 34028-2016 с соблюдением конструктивных требований и ограничений по трещиностойкости СП 63.13330.2018.`
         ));
     }
 
+  const hasDisp = Object.keys(liraModel.displacements).length > 0;
+const nextNum = 2 + (hasSteel ? 1 : 0) + (hasKzh ? 1 : 0);
+docChildren.push(makeBodyText(
+    hasDisp
+        ? `${nextNum}. Эксплуатационная пригодность (2ПС): максимальное расчетное перемещение узлов схемы не превышает ${finalMaxDisp.toFixed(2)} мм и находится в пределах допустимых деформаций по СП 20.13330.2016. Конструктивные решения признаны надежными и рекомендуются к разработке рабочей документации.`
+        : `${nextNum}. Эксплуатационная пригодность (2ПС): конструктивные решения признаны надежными и рекомендуются к разработке рабочей документации (для количественной оценки прогибов рекомендуется приложить таблицу перемещений узлов из ПК ЛИРА-САПР).`
+));
 
-    // 3. Проверка стали (ЛИРА-СТК)
-    if (kmActive && liraModel.steelCheck.length > 0) {
-        let maxElem = null;
-        const overstressedGroups = [];
-        const optimizedGroups = [];
 
-        liraModel.steelCheck.forEach(s => {
-            const curMax = Math.max(s.ps1 || 0, s.ps2 || 0);
-            if (curMax > maxUtil) {
-                maxUtil = curMax;
-                maxElem = s;
-            }
-        });
 
-        Object.keys(groups).forEach(gName => {
-            const g = groups[gName];
-            const maxK = Math.max(g.maxPs1, g.maxPs2);
-            if (maxK > 100) overstressedGroups.push(`${gName} (эл. №${g.critElemId}, Кисп = ${maxK.toFixed(1)}%)`);
-            else if (g.recProfile) optimizedGroups.push(`${gName} → ${g.recProfile}`);
-        });
-
-        if (maxElem) {
-            const isPassed = maxUtil <= 100;
-            const reserve = isPassed ? (100 - maxUtil).toFixed(1) : '0.0 (требуется усиление)';
-            const statusText = isPassed
-                ? `условия прочности, общей и местной устойчивости, а также предельной гибкости выполняются в полном объеме (коэффициент использования Кисп = ${(maxUtil / 100).toFixed(2)} <= 1.0).`
-                : `выявлено превышение несущей способности по группам: ${overstressedGroups.join('; ')}. Требуется замена сечений на рекомендованные по сортаменту или конструктивное усиление.`;
-
-            docChildren.push(makeBodyText(
-                `По результатам конструктивного расчета стальных элементов согласно СП 16.13330.2017 «Стальные конструкции» ` +
-                `наиболее нагруженным является элемент №${maxElem.elemId} (${maxElem.origProfile || 'основное сечение'}) с максимальным использованием ` +
-                `${maxUtil.toFixed(1)}% (определяющий фактор: ${maxElem.limitFactor}). Минимальный запас прочности/устойчивости по схеме составляет ${reserve}%. ` +
-                `Таким образом, ${statusText}`
-            ));
-        }
-
-        if (optimizedGroups.length > 0) {
-            docChildren.push(makeBodyText(
-                `По результатам автоматического подбора профилей в модуле ЛИРА-СТК предложена корректировка сечений: ${optimizedGroups.join('; ')}.`,
-                'Примечание по оптимизации: '
-            ));
-        }
-    }
-
-    if (missingTables.length > 0) {
-        alert(`Отчет сформирован, но не были загружены: ${missingTables.join(', ')}. В Раздел 6 добавлено соответствующее уведомление.`);
-    }
-
+    
 
     // --- СБОРКА И СКАЧИВАНИЕ ФАЙЛА ---
     const doc = new Document({

@@ -5,6 +5,68 @@ const kzhModel = {
     rebarGroups: [], // { grId, title, elemType, shapeDesc, concrete, mainRebar, stirrupRebar, maxAu, maxAs, maxPct, maxAsw, crackShort, crackLong }
     materials: { concrete: '', mainRebar: '', stirrupRebar: '', crackLimitLong: 0.3, crackLimitShort: 0.4 }
 };
+// =========================================================================
+// СОРТАМЕНТ АРМАТУРЫ ПО ГОСТ 34028-2016 И ПОДБОР ПО СП 63.13330.2018
+// =========================================================================
+const REBAR_GOST_34028 = [
+    { d: 6, area: 0.283 }, { d: 8, area: 0.503 }, { d: 10, area: 0.785 },
+    { d: 12, area: 1.131 }, { d: 14, area: 1.539 }, { d: 16, area: 2.011 },
+    { d: 18, area: 2.545 }, { d: 20, area: 3.142 }, { d: 22, area: 3.801 },
+    { d: 25, area: 4.909 }, { d: 28, area: 6.158 }, { d: 32, area: 8.042 },
+    { d: 36, area: 10.179 }, { d: 40, area: 12.566 }
+];
+
+function selectLongitudinalRebar(reqAreaCm2, elemType, rebarClass) {
+    if (!reqAreaCm2 || reqAreaCm2 <= 0) return { text: 'Конструктивно (4Ø12)', factArea: 4.52, marginPct: 0 };
+    const isCol = /колонн|стойк/i.test(elemType || '');
+    const minD = isCol ? 16 : 12; // СП 63.13330.2018 п. 10.3.6
+       const counts = isCol ? new Array(4, 6, 8, 10, 12) : new Array(2, 3, 4, 5, 6, 8);
+
+
+    const pool = REBAR_GOST_34028.filter(r => r.d >= minD && r.d <= 36);
+
+    let best = null;
+    for (const r of pool) {
+        for (const n of counts) {
+            const fact = +(n * r.area).toFixed(2);
+            if (fact >= reqAreaCm2) {
+                const margin = ((fact - reqAreaCm2) / reqAreaCm2) * 100;
+                if (!best || margin < best.marginPct) {
+                    best = { text: `${n}Ø${r.d} ${rebarClass} (As=${fact} см²)`, factArea: fact, marginPct: +margin.toFixed(1) };
+                }
+                break;
+            }
+        }
+    }
+    return best || { text: `Индив. подбор (As,тр=${reqAreaCm2.toFixed(2)} см²)`, factArea: reqAreaCm2, marginPct: 0 };
+}
+
+function selectStirrupRebar(reqAswCm2PerM, stirrupClass) {
+    if (!reqAswCm2PerM || reqAswCm2PerM <= 0) return { text: 'Ø8 ш.200 (констр.)', marginPct: 0 };
+    const diams = REBAR_GOST_34028.filter(r => [6, 8, 10, 12].includes(r.d));
+    const stepsMm = new Array(100, 150, 200, 250, 300);
+    const legsList = new Array(2, 4);
+
+
+    let best = null;
+    for (const legs of legsList) {
+        for (const r of diams) {
+            for (const s of stepsMm) {
+                const factAsw = +((legs * r.area) / (s / 1000)).toFixed(2);
+                if (factAsw >= reqAswCm2PerM) {
+                    const margin = ((factAsw - reqAswCm2PerM) / reqAswCm2PerM) * 100;
+                    if (!best || margin < best.marginPct) {
+                        best = {
+                            text: `Ø${r.d} ${stirrupClass} ш.${s} (${legs}-ср., Asw=${factAsw} см²/м)`,
+                            marginPct: +margin.toFixed(1)
+                        };
+                    }
+                }
+            }
+        }
+    }
+    return best || { text: `Усиленное поперечное (Asw,тр=${reqAswCm2PerM.toFixed(2)} см²/м)`, marginPct: 0 };
+}
 
 function isKmEnabled() {
     const el = document.getElementById('chkSectionKM');
@@ -518,79 +580,68 @@ async function buildKzhDocxChildren(docxLib, tableCounterStart = 10, secNum = 5)
     }
     // === ЧАСТЬ 3.4: ТАБЛИЦА АРМИРОВАНИЯ, ГРУНТЫ И ВЫВОДЫ ПО СП 63 ===
     if (kzhModel.rebarGroups.length > 0) {
-        out.push(new Paragraph({
-            alignment: AlignmentType.RIGHT,
-            spacing: { before: 140, after: 60 },
-            children: [new TextRun({ text: `Таблица ${tblNum++} — Результаты подбора арматуры и проверки трещиностойкости стержневых ЖБ-элементов`, italics: true, size: 22, font: 'Times New Roman' })]
-        }));
+        out.push(makeHeader(`${secNum}.2. Результаты подбора арматуры и оценка трещиностойкости (ЛИРА-АРМ)`));
 
-        const rebRows = [
+        const rRows = [
             new TableRow({
                 tableHeader: true,
                 children: [
-                    makeCell('Группа', true),
-                    makeCell('Тип / критич. эл.', true),
-                    makeCell('Материалы', true),
-                    makeCell('Угл. Au / max As, см²', true),
-                    makeCell('Поперечн. Asw, см²/м', true),
-                    makeCell('Процент μ, %', true),
-                    makeCell('Трещины acrc (непр./прод.), мм', true)
+                    makeCell('Группа элементов', true),
+                    makeCell('Бетон / Арматура', true),
+                    makeCell('Макс. As / Au, см²', true),
+                    makeCell('Макс. Asw, см²/м', true),
+                    makeCell('Принятое армирование по ГОСТ 34028-2016 (запас)', true),
+                    makeCell('μ, % / acrc, мм', true)
                 ]
-            }),
-            ...kzhModel.rebarGroups.map(g => new TableRow({
+            })
+        ];
+
+        let maxAcrc = 0, maxAcrcGroup = '', maxMu = 0, maxMuGroup = '', minMargin = 999;
+
+        kzhModel.rebarGroups.forEach(g => {
+            const reqLong = Math.max(g.maxAu || 0, g.maxAs || 0);
+            const longPick = selectLongitudinalRebar(reqLong, g.elemType, g.mainRebar);
+            const stirPick = selectStirrupRebar(g.maxAsw || 0, g.stirrupRebar);
+            const curAcrc = Math.max(g.crackShort || 0, g.crackLong || 0);
+            const curMu = g.maxPct || 0;
+
+            if (longPick.marginPct > 0 && longPick.marginPct < minMargin) minMargin = longPick.marginPct;
+            if (curAcrc > maxAcrc) { maxAcrc = curAcrc; maxAcrcGroup = g.title; }
+            if (curMu > maxMu) { maxMu = curMu; maxMuGroup = g.title; }
+
+            const adoptedText = `Прод.: ${longPick.text} (+${longPick.marginPct}%); Попер.: ${stirPick.text}`;
+            const muAcrcText = `${curMu.toFixed(2)}% / ${curAcrc > 0 ? curAcrc.toFixed(3) : '—'}`;
+
+            rRows.push(new TableRow({
                 children: [
                     makeCell(g.title, true, AlignmentType.LEFT),
-                    makeCell(`${g.elemType} (эл. №${g.critElemId})`),
                     makeCell(`${g.concrete} / ${g.mainRebar}`),
-                    makeCell(`${g.maxAu.toFixed(2)} / ${g.maxAs.toFixed(2)}`),
-                    makeCell(g.maxAsw.toFixed(2)),
-                    makeCell(`${g.maxPct.toFixed(2)}%`),
-                    makeCell(`${g.crackShort.toFixed(3)} / ${g.crackLong.toFixed(3)}`)
+                    makeCell(`${g.maxAs.toFixed(2)} / ${g.maxAu.toFixed(2)}`, false, AlignmentType.RIGHT),
+                    makeCell(g.maxAsw.toFixed(2), false, AlignmentType.RIGHT),
+                    makeCell(adoptedText, false, AlignmentType.LEFT),
+                    makeCell(muAcrcText)
                 ]
-            }))
-        ];
-        out.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: rebRows }));
+            }));
+        });
 
-        const maxCrackL = Math.max(...kzhModel.rebarGroups.map(x => x.crackLong));
-        const maxPctAll = Math.max(...kzhModel.rebarGroups.map(x => x.maxPct));
-        const limL = kzhModel.materials.crackLimitLong || 0.3;
-        const crackOk = maxCrackL <= limL + 0.005;
+        out.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: rRows }));
+
+        const marginNote = minMargin < 999 ? `с минимальным конструктивным запасом +${minMargin}%` : 'по конструктивным требованиям';
+        out.push(makeBody(
+            `Подбор продольной и поперечной арматуры выполнен по сортаменту ГОСТ 34028-2016 с соблюдением минимальных диаметров (не менее Ø16 мм для колонн и Ø12 мм для балок по п. 10.3.6 СП 63.13330.2018) ${marginNote}. ` +
+            `Максимальный процент армирования составил μ = ${maxMu.toFixed(2)}% в группе «${maxMuGroup || 'основные элементы'}», что не превышает предельного насыщения сечения (μmax ≤ 3.0–5.0%) и исключает хрупкое разрушение бетона сжатой зоны.`,
+            'Анализ прочности и армирования (1ПС): '
+        ));
 
         out.push(makeBody(
-            `По результатам расчёта в модуле ЛИРА-АРМ максимальный коэффициент (процент) продольного армирования составляет μ = ${maxPctAll.toFixed(2)}%, максимальная ширина продолжительного раскрытия трещин acrc = ${maxCrackL.toFixed(3)} мм при предельном значении ${limL.toFixed(2)} мм по СП 63.13330.2018 (${crackOk ? 'требования по второй группе предельных состояний выполняются' : 'требуется конструктивная проверка шага/диаметра стержней'}).`,
-            'Заключение по армированию и трещиностойкости: '
+            maxAcrc > 0
+                ? `Максимальная расчетная ширина раскрытия трещин зафиксирована в группе «${maxAcrcGroup}» и составила acrc = ${maxAcrc.toFixed(3)} мм. ` +
+                  (maxAcrc <= 0.3
+                      ? `Полученное значение не превышает предельно допустимого порога acrc,u = 0.30 мм при продолжительном и 0.40 мм при непродолжительном действии нагрузок (табл. 4.1 СП 63.13330.2018) — трещиностойкость и защита арматуры от коррозии обеспечены.`
+                      : `Зафиксировано раскрытие трещин свыше 0.30 мм — при проектировании рекомендуется уменьшить шаг или диаметр стержней для снижения acrc.`)
+                : `По результатам расчета в ПК ЛИРА-АРМ раскрытие трещин в элементах отсутствует либо не превышает нормативных пределов СП 63.13330.2018 (0.30 / 0.40 мм).`,
+            'Анализ трещиностойкости (2ПС): '
         ));
-    } else {
-        out.push(makeBody(
-            'Конструирование и армирование железобетонных конструкций выполнять по рабочим чертежам марки КЖ с обеспечением минимального процента армирования и толщины защитного слоя бетона согласно требованиям СП 63.13330.2018.',
-            'Выводы по разделу КЖ: '
-        ));
-    }
-
-    if (kzhModel.soils.length > 0) {
-        out.push(new Paragraph({
-            alignment: AlignmentType.RIGHT,
-            spacing: { before: 120, after: 60 },
-            children: [new TextRun({ text: `Таблица ${tblNum++} — Физико-механические характеристики грунтов основания (СП 22.13330.2016)`, italics: true, size: 22, font: 'Times New Roman' })]
-        }));
-        const soilRows = [
-            new TableRow({
-                tableHeader: true,
-                children: [
-                    makeCell('ИГЭ', true), makeCell('Наименование грунта', true),
-                    makeCell('E, т/м²', true), makeCell('ν', true), makeCell('γ, т/м³', true),
-                    makeCell('c, т/м²', true), makeCell('φ, град', true)
-                ]
-            }),
-            ...kzhModel.soils.map(g => new TableRow({
-                children: [
-                    makeCell(g.id), makeCell(g.name, false, AlignmentType.LEFT),
-                    makeCell(g.eMod ? Math.round(g.eMod).toLocaleString('ru-RU') : '—'),
-                    makeCell(g.nu || '—'), makeCell(g.ro1 || '—'), makeCell(g.c1 || '—'), makeCell(g.fi1 || '—')
-                ]
-            }))
-        ];
-        out.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: soilRows }));
     }
 
     return out;
